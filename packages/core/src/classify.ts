@@ -60,14 +60,26 @@ export function buildTipologiaIndex(rows: Iterable<readonly [CampaignCode, strin
   return idx;
 }
 
+/* Estatus (disposición) que el agente marca en VICI al colgar. Se usa solo cuando la llamada quedó sin tipificar:
+   en campañas sin formulario de tipologías (por ejemplo DAVSEGU2, la de RENO-REPO) es el único resultado que queda. */
+const VICI_STATUS: Record<string, CallClass> = {
+  SALE: "venta",
+  NI: "negativo", DNC: "negativo", CALLBK: "negativo", DEC: "negativo", NP: "negativo", XFER: "negativo",
+  N: "no_contacto", NA: "no_contacto", A: "no_contacto", AA: "no_contacto", AM: "no_contacto", AL: "no_contacto",
+  B: "no_contacto", AB: "no_contacto", DC: "no_contacto", ADC: "no_contacto", DROP: "no_contacto", PDROP: "no_contacto",
+  DISMX: "no_contacto", WN: "no_contacto",
+};
+
 /**
  * Clase de una llamada: primero la tipología homologada de la campaña;
  * si no está, la categoría general de VICI; si tampoco, "sin_tipificar".
+ * Si queda sin tipificar y trae el estatus de VICI, manda el estatus.
  */
-export function classifyCall(index: TipologiaIndex, campaign: CampaignCode, tipologia: unknown, categoria: unknown): CallClass {
+export function classifyCall(index: TipologiaIndex, campaign: CampaignCode, tipologia: unknown, categoria: unknown, estadoVici?: unknown): CallClass {
   const hit = index.get(campaign)?.get(matchKey(tipologia));
-  if (hit) return hit;
-  return CATEGORY_FALLBACK[matchKey(categoria)] ?? "sin_tipificar";
+  const cls = hit ?? CATEGORY_FALLBACK[matchKey(categoria)] ?? "sin_tipificar";
+  if (cls !== "sin_tipificar") return cls;
+  return VICI_STATUS[String(estadoVici ?? "").trim().toUpperCase()] ?? cls;
 }
 
 /**

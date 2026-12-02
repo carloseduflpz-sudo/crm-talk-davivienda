@@ -118,7 +118,7 @@ async function saleClassifier(env: Env, campaign: string) {
 async function callClassifier(env: Env, campaign: CampaignCode) {
   const { results } = await env.DB.prepare("SELECT tipologia, class FROM tipologia_map WHERE campaign = ?").bind(campaign).all<{ tipologia: string; class: CallClass }>();
   const index = buildTipologiaIndex(results.map((r) => [campaign, r.tipologia, r.class] as const));
-  return (tipologia: string | null, category: string | null): CallClass => classifyCall(index, campaign, tipologia, category);
+  return (tipologia: string | null, category: string | null, estadoVici?: unknown): CallClass => classifyCall(index, campaign, tipologia, category, estadoVici);
 }
 
 /** Convierte las filas recibidas en objetos limpios, ya clasificados, listos para la base. */
@@ -160,7 +160,7 @@ async function cleanRows(env: Env, u: UploadRow, rows: unknown[]): Promise<Recor
           calledAt: str(r.calledAt, 19),
           category,
           tipologia,
-          callClass: classify(tipologia, category),
+          callClass: classify(tipologia, category, (r.extra as Record<string, unknown> | null | undefined)?.EstadoVici),
           phone: typeof r.phone === "string" && /^\d{8}$/.test(r.phone) ? r.phone : null,
           extra: extra(r.extra),
         };

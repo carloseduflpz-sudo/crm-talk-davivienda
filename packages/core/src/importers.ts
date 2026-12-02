@@ -189,6 +189,8 @@ const VICI: Profile = {
     Fecha: ["call_date", "isoDateTime"],
     // El marcador deja muchas llamadas sin NIU: con el teléfono se unen a su cliente (ver telefonoSV).
     Telefono: [["phone_number", "telefono", "phone"]],
+    // Estatus que el agente marca en VICI (SALE, NI, N…): resultado de la llamada cuando no hay tipología.
+    EstadoVici: ["status"],
   },
   transform(rec) {
     // El marcador automático no es un agente: esas llamadas quedan "Sin asignar".

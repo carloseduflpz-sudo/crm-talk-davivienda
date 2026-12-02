@@ -60,6 +60,15 @@ describe("tipologías", () => {
     expect(classifyCall(idx, "tdc", "Algo nuevo", "Contacto efectivo positivo")).toBe("venta");
     expect(classifyCall(idx, "tdc", "Algo nuevo", "No contacto")).toBe("no_contacto");
     expect(classifyCall(idx, "tdc", "Algo nuevo", "")).toBe("sin_tipificar");
+    // Sin tipificar: manda el estatus de VICI (DAVSEGU2 no tiene formulario de tipologías).
+    expect(classifyCall(idx, "seguros", "Sin tipificar", "Sin tipificar", "SALE")).toBe("venta");
+    expect(classifyCall(idx, "seguros", "Sin tipificar", "Sin tipificar", "NI")).toBe("negativo");
+    expect(classifyCall(idx, "seguros", "Sin tipificar", "Sin tipificar", "N")).toBe("no_contacto");
+    expect(classifyCall(idx, "seguros", "Sin tipificar", "Sin tipificar", "INCALL")).toBe("sin_tipificar");
+    expect(classifyCall(idx, "tdc", "Algo nuevo", "", " ni ")).toBe("negativo");
+    // Con tipología, el estatus no cambia nada.
+    expect(classifyCall(idx, "seguros", "No interesa producto", "Contacto efectivo negativo", "N")).toBe("negativo");
+    expect(classifyCall(idx, "tdc", "Venta realizada", "", "NI")).toBe("venta");
   });
   it("la regla de contacto efectivo está en un solo lugar", () => {
     expect(isEffectiveContact("no_efectivo", "con_no_efectivo")).toBe(true);
