@@ -19,6 +19,7 @@ import {
   type CampaignCode,
   type SaleClass,
   type UploadKind,
+  fuenteConsolidado,
 } from "@crm/core";
 import { recordAgentNames } from "./agentes";
 import { unirLlamadasPorTelefono } from "./telefonos";
@@ -119,6 +120,50 @@ async function callClassifier(env: Env, campaign: CampaignCode) {
   const { results } = await env.DB.prepare("SELECT tipologia, class FROM tipologia_map WHERE campaign = ?").bind(campaign).all<{ tipologia: string; class: CallClass }>();
   const index = buildTipologiaIndex(results.map((r) => [campaign, r.tipologia, r.class] as const));
   return (tipologia: string | null, category: string | null, estadoVici?: unknown): CallClass => classifyCall(index, campaign, tipologia, category, estadoVici);
+}
+
+/**
+ * Un archivo nuevo reemplaza al vigente, salvo lo que no trae y venía en el anterior:
+ * - Tipificaciones: cada perfil de VICI viene en su exportación (Seguros: DAVSEGU la base, DAVSEGU2 RENO-REPO). Las
+ *   llamadas de los perfiles que el archivo nuevo no trae se conservan de la versión anterior.
+ * - Consolidado: el general y el de la base especial son archivos distintos. Las ventas del que no se cargó se
+ *   conservan (sin repetir el mismo cliente el mismo día).
+ * Devuelve cuántas filas se conservaron.
+ */
+async function conservarDeLaAnterior(env: Env, u: UploadRow, prevId: string): Promise<number> {
+  if (u.kind === "tipif") {
+    const perfil = (t: string) => `json_extract(${t}.extra, '$.PerfilVici')`;
+    const r = await env.DB.prepare(
+      `INSERT INTO calls (upload_id, campaign, month, niu, agent, agent_id, called_at, category, tipologia, call_class, phone, extra)
+       SELECT ?1, o.campaign, o.month, o.niu, o.agent, o.agent_id, o.called_at, o.category, o.tipologia, o.call_class, o.phone, o.extra
+         FROM calls o
+        WHERE o.upload_id = ?2 AND ${perfil("o")} IS NOT NULL
+          AND EXISTS (SELECT 1 FROM calls n WHERE n.upload_id = ?1 AND ${perfil("n")} IS NOT NULL)
+          AND ${perfil("o")} NOT IN (SELECT DISTINCT ${perfil("n")} FROM calls n WHERE n.upload_id = ?1 AND ${perfil("n")} IS NOT NULL)`,
+    )
+      .bind(u.id, prevId)
+      .run();
+    return Number(r.meta?.changes ?? 0);
+  }
+  if (u.kind === "ventas") {
+    const fuente = (t: string) => `COALESCE(json_extract(${t}.extra, '$.Fuente'), 'General')`;
+    // Carga de un solo archivo: la fuente sale del nombre (la carga masiva ya la marca por archivo).
+    await env.DB.prepare("UPDATE crm_sales SET extra = json_set(COALESCE(extra, '{}'), '$.Fuente', ?) WHERE upload_id = ? AND json_extract(extra, '$.Fuente') IS NULL")
+      .bind(fuenteConsolidado(u.file_name), u.id)
+      .run();
+    const r = await env.DB.prepare(
+      `INSERT INTO crm_sales (upload_id, campaign, month, niu, agent, agent_id, entered_at, product, extra)
+       SELECT ?1, o.campaign, o.month, o.niu, o.agent, o.agent_id, o.entered_at, o.product, o.extra
+         FROM crm_sales o
+        WHERE o.upload_id = ?2
+          AND ${fuente("o")} NOT IN (SELECT DISTINCT ${fuente("n")} FROM crm_sales n WHERE n.upload_id = ?1)
+          AND NOT EXISTS (SELECT 1 FROM crm_sales n WHERE n.upload_id = ?1 AND n.niu = o.niu AND COALESCE(substr(n.entered_at, 1, 10), '') = COALESCE(substr(o.entered_at, 1, 10), ''))`,
+    )
+      .bind(u.id, prevId)
+      .run();
+    return Number(r.meta?.changes ?? 0);
+  }
+  return 0;
 }
 
 /** Convierte las filas recibidas en objetos limpios, ya clasificados, listos para la base. */
@@ -355,7 +400,9 @@ export function registerCargas(r: Router): void {
     // Una base adicional se suma; cualquier otra carga reemplaza a la original vigente (las adicionales se conservan).
     const prev = u.is_addition
       ? null
-      : await env.DB.prepare("SELECT version FROM uploads WHERE dataset = ? AND month = ? AND is_current = 1 AND is_addition = 0").bind(u.dataset, u.month).first<{ version: number }>();
+      : await env.DB.prepare("SELECT id, version FROM uploads WHERE dataset = ? AND month = ? AND is_current = 1 AND is_addition = 0").bind(u.dataset, u.month).first<{ id: string; version: number }>();
+    // Lo que el archivo nuevo no trae se conserva de la versión anterior (ver conservarDeLaAnterior).
+    const conservadas = prev && prev.id !== u.id ? await conservarDeLaAnterior(env, u, prev.id) : 0;
     await env.DB.batch([
       ...(u.is_addition ? [] : [env.DB.prepare("UPDATE uploads SET is_current = 0, status = 'reemplazada' WHERE dataset = ? AND month = ? AND is_current = 1 AND is_addition = 0").bind(u.dataset, u.month)]),
       env.DB.prepare("UPDATE uploads SET is_current = 1, status = 'vigente' WHERE id = ?").bind(u.id),
@@ -369,6 +416,7 @@ export function registerCargas(r: Router): void {
       filas: u.rows_valid,
       reemplaza: prev?.version ?? null,
       nombre: u.label,
+      ...(conservadas ? { conservadasDeLaAnterior: conservadas } : {}),
       ...(unidasPorTelefono ? { llamadasUnidasPorTelefono: unidasPorTelefono } : {}),
     });
     return json({ ok: true, upload: publicUpload(await getUpload(env, u.id)) });

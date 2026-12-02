@@ -882,3 +882,44 @@ describe("perfiles de VICI (Seguros: DAVSEGU base, DAVSEGU2 RENO-REPO)", () => {
     expect(dic.porCarga.find((x) => x.dataset === "seguros:base:renorepo")!.consolidado).toMatchObject({ ventas: 2, clientes: 2 });
   });
 });
+
+describe("cargar un perfil de VICI o un consolidado solo no borra lo de los otros", () => {
+  async function cargar(dataset: string, month: string, fileName: string, rows: unknown[]) {
+    const c = await call("POST", "/cargas", { campaign: dataset.split(":")[0], dataset, month, fileName, fileSha256: "f".repeat(64), rowsTotal: rows.length, rowsValid: rows.length, rowsDiscarded: 0 });
+    expect(c.status, String(c.data.error)).toBe(201);
+    expect((await call("POST", `/cargas/${c.data.id}/filas`, { seq: 0, rows })).status).toBe(200);
+    expect((await call("POST", `/cargas/${c.data.id}/confirmar`, {})).status).toBe(200);
+  }
+  const llamada = (perfil: string, niu: string, status: string) => ({
+    niu, agent: "Ana", calledAt: "2026-12-01T10:00:00", category: "Sin tipificar", tipologia: "Sin tipificar", phone: null, extra: { PerfilVici: perfil, EstadoVici: status },
+  });
+  const venta = (niu: string, fecha: string) => ({ niu, agent: "Ana", enteredAt: fecha, product: "STP", extra: {} });
+  const total = async () => {
+    const a = (await call("GET", "/analisis/seguros?mes=2026-12")).data.analysis as CampaignAnalysis;
+    return { llamadas: a.llamadas?.total ?? 0, perfiles: (a.base?.cuadre?.porPerfil.map((p) => [p.perfil, p.llamadas]) ?? []).sort((x, y) => String(x[0]).localeCompare(String(y[0]))), ventas: a.crm?.total ?? 0 };
+  };
+
+  it("tipificaciones: cada perfil reemplaza solo lo suyo", async () => {
+    await cargar("seguros:tipif", "2026-12", "TIPOLOGIAS DAVSEGU.xlsx", [llamada("DAVSEGU", "9001", "N"), llamada("DAVSEGU", "9002", "NI")]);
+    await cargar("seguros:tipif", "2026-12", "TIPOLOGIAS DAVSEGU2.xlsx", [llamada("DAVSEGU2", "9003", "SALE")]);
+    expect(await total()).toMatchObject({ llamadas: 3, perfiles: [["DAVSEGU", 2], ["DAVSEGU2", 1]] });
+    // Llega el de DAVSEGU actualizado: DAVSEGU se reemplaza y DAVSEGU2 se queda.
+    await cargar("seguros:tipif", "2026-12", "TIPOLOGIAS DAVSEGU (3).xlsx", [llamada("DAVSEGU", "9001", "N"), llamada("DAVSEGU", "9002", "NI"), llamada("DAVSEGU", "9001", "SALE")]);
+    expect(await total()).toMatchObject({ llamadas: 4, perfiles: [["DAVSEGU", 3], ["DAVSEGU2", 1]] });
+    // Un archivo con los dos perfiles reemplaza todo.
+    await cargar("seguros:tipif", "2026-12", "TIPOLOGIAS DAVSEGUDAVSEGU2.xlsx", [llamada("DAVSEGU", "9001", "N"), llamada("DAVSEGU2", "9004", "NI")]);
+    expect(await total()).toMatchObject({ llamadas: 2, perfiles: [["DAVSEGU", 1], ["DAVSEGU2", 1]] });
+  });
+
+  it("consolidados: el general y el de la base especial se suman sin repetir", async () => {
+    await cargar("seguros:ventas", "2026-12", "CONSOLIDADO SEGUROS DICIEMBRE TALK AMERICAS 2026.xlsx", [venta("9001", "2026-12-01")]);
+    await cargar("seguros:ventas", "2026-12", "CONSOLIDADO_BASE ESPECIAL..xlsx", [venta("9003", "2026-12-01"), venta("9004", "2026-12-01")]);
+    expect((await total()).ventas).toBe(3);
+    // El general actualizado: se reemplaza el general y se quedan las de la base especial.
+    await cargar("seguros:ventas", "2026-12", "CONSOLIDADO SEGUROS DICIEMBRE TALK AMERICAS 2026.xlsx", [venta("9001", "2026-12-01"), venta("9002", "2026-12-02")]);
+    expect((await total()).ventas).toBe(4);
+    // La base especial actualizada: reemplaza solo la suya.
+    await cargar("seguros:ventas", "2026-12", "CONSOLIDADO_BASE ESPECIAL.xlsx", [venta("9003", "2026-12-01"), venta("9004", "2026-12-01"), venta("9005", "2026-12-02")]);
+    expect((await total()).ventas).toBe(5);
+  });
+});

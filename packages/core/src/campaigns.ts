@@ -155,6 +155,12 @@ export const CAMPAIGNS: readonly CampaignDef[] = [
 
 const BY_CODE = new Map(CAMPAIGNS.map((c) => [c.code, c]));
 
+/** De qué consolidado vienen las ventas, por el nombre del archivo: el de la base especial (RENO-REPO) o el general.
+    Al cargar uno, las ventas del otro que ya estaban cargadas se conservan. */
+export function fuenteConsolidado(fileName: string): "Base especial" | "General" {
+  return /BASE[\s_-]*ESPECIAL|RENO[\s_-]*REPO/i.test(fileName) ? "Base especial" : "General";
+}
+
 export function isCampaignCode(value: string): value is CampaignCode {
   return BY_CODE.has(value as CampaignCode);
 }

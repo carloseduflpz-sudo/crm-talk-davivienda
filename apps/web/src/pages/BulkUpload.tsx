@@ -5,6 +5,7 @@
 import {
   CAMPAIGNS,
   chunkEnds,
+  fuenteConsolidado,
   claveUnidad,
   compareSabanas,
   getCampaign,
@@ -425,6 +426,12 @@ export function BulkUpload() {
       let data: NormalizedRow[];
       try {
         data = (await readCalls(r, (s) => setStep(`${r.entry.name}: ${s}`))).rows;
+        // Consolidados: cada venta lleva de qué archivo viene (general o base especial). Al cargar uno solo, el
+        // servidor conserva las ventas del otro.
+        if (kind === "ventas") {
+          const fuente = fuenteConsolidado(r.entry.name);
+          for (const row of data) if ("extra" in row && row.extra) (row.extra as Record<string, string | number>).Fuente = fuente;
+        }
       } catch (e) {
         for (const u of toUpload) if (u.files.includes(fi)) set(claveUnidad(u), { state: "error", done: 0, message: e instanceof Error ? e.message : "No se pudo leer." });
         continue;
