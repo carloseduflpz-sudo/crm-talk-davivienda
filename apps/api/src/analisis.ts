@@ -588,6 +588,8 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
       // (los que no venían en una base anterior del mes) y cómo se trabajaron esos clientes.
       const ordered = [...bases].sort((x, y) => x.is_addition - y.is_addition || x.created_at - y.created_at);
       const effSql = efectivoSql.replace(/call_class/g, "c.call_class");
+      // Ventas de la base: las vendidas en el mes (o sin fecha); la cosecha se vendió con la base de un mes anterior.
+      const delMes = "(s.sale_date IS NULL OR substr(s.sale_date, 1, 7) >= ?)";
       const perUpload = ordered.map((u, i) => {
         const earlier = ordered.slice(0, i).map((x) => x.id);
         const notEarlier = earlier.length ? ` AND niu NOT IN (SELECT niu FROM base_records WHERE upload_id IN (${placeholders(earlier.length)}))` : "";
@@ -600,10 +602,15 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
                     (SELECT COUNT(DISTINCT c.niu) FROM calls c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fl("c.")}) AS llamados,
                     (SELECT COUNT(*) FROM calls c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fl("c.")}) AS toques,
                     (SELECT COUNT(DISTINCT c.niu) FROM calls c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fl("c.")} AND ${effSql}) AS contactados,
-                    (SELECT COUNT(DISTINCT s.niu) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")}) AS ventas,
-                    (SELECT COUNT(DISTINCT s.niu) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND s.status_class = 'aprobado') AS aprobadas`,
+                    (SELECT COUNT(DISTINCT s.niu) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes}) AS clientes_venta,
+                    (SELECT COUNT(*) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes}) AS ventas,
+                    (SELECT COUNT(*) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes} AND s.status_class = 'aprobado') AS aprobadas`,
           )
-          .bind(u.id, ...earlier, u.id, u.id, tipif?.id ?? null, ...fb, tipif?.id ?? null, ...fb, tipif?.id ?? null, ...fb, sabana?.id ?? null, ...fb, sabana?.id ?? null, ...fb);
+          .bind(
+            u.id, ...earlier, u.id, u.id,
+            tipif?.id ?? null, ...fb, tipif?.id ?? null, ...fb, tipif?.id ?? null, ...fb,
+            sabana?.id ?? null, ...fb, month, sabana?.id ?? null, ...fb, month, sabana?.id ?? null, ...fb, month,
+          );
       });
       // Cuadre con la tipificación: toda llamada del archivo es a un cliente de alguna base del mes, a un cliente que
       // no viene en ninguna base, o sin NIU. Así la suma de los toques de cada base más lo de fuera da el total.
@@ -630,7 +637,25 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
               .bind(sabana.id, ...fb, ...baseIds)
           : db.prepare("SELECT NULL AS n"),
       );
-      const [porArchivo, unicos, historial, perfiles, enBase, ...resto] = await db.batch([...stmts, ...perUpload]);
+      /* Ventas de la sábana por agente y base: cada cliente cuenta en la primera base que lo trajo (igual que los
+         clientes nuevos de cada carga); lo vendido a clientes de ninguna base va aparte y la cosecha también, así
+         bases + fuera de base + cosecha = el total de la sábana. */
+      const agenteBase = sabana
+        ? db
+            .prepare(
+              `WITH o AS (SELECT value AS id, CAST(key AS INTEGER) AS k FROM json_each(?)),
+                    b AS (SELECT r.niu, MIN(o.k) AS k FROM base_records r JOIN o ON o.id = r.upload_id GROUP BY r.niu)
+               SELECT ${agentLabel("s.executive")} AS agente,
+                      CASE WHEN ${delMes} THEN COALESCE(b.k, -1) ELSE -2 END AS k,
+                      COUNT(*) AS n, SUM(s.status_class = 'aprobado') AS ap
+                 FROM bank_sales s LEFT JOIN b ON b.niu = s.niu
+                WHERE s.upload_id = ?${fs("s.")}
+                GROUP BY 1, 2`,
+            )
+            .bind(JSON.stringify(ordered.map((u) => u.id)), month, sabana.id, ...fb)
+        : null;
+      const [porArchivo, unicos, historial, perfiles, enBase, ...resto] = await db.batch([...stmts, ...perUpload, ...(agenteBase ? [agenteBase] : [])]);
+      const agenteRes = agenteBase ? resto.pop()! : null;
       const enBaseN = (enBase!.results[0] as { n: number | null } | undefined)?.n;
       ventasEnBase = enBaseN === null || enBaseN === undefined ? null : n(enBaseN);
       const cuadre = tipif ? (resto.shift()!.results[0] as Record<string, number> | undefined) : undefined;
@@ -639,6 +664,7 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
       const porCarga = ordered.map((u, i) => {
         const r = cargas[i]!.results[0] as Record<string, number>;
         const nuevos = n(r.nuevos);
+        const clientesConVenta = n(r.clientes_venta);
         return {
           uploadId: u.id,
           dataset: u.dataset,
@@ -654,17 +680,43 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
           toques: n(r.toques),
           promedioToques: n(r.llamados) ? n(r.toques) / n(r.llamados) : 0,
           contactados: n(r.contactados),
+          contactabilidad: pct(n(r.contactados), n(r.llamados)),
           ventas: n(r.ventas),
           aprobadas: n(r.aprobadas),
-          penetracion: pct(n(r.ventas), nuevos),
+          clientesConVenta,
+          conversion: pct(clientesConVenta, n(r.contactados)),
+          penetracion: pct(clientesConVenta, nuevos),
         };
       });
+      // Agente × base: filas por agente, con la venta de cada base en el orden de porCarga.
+      let ventasPorAgente: NonNullable<CampaignAnalysis["base"]>["ventasPorAgente"] = null;
+      if (agenteRes) {
+        const filas = new Map<string, { agente: string; porCarga: number[]; aprobadasPorCarga: number[]; fueraDeBase: number; cosecha: number }>();
+        for (const r of agenteRes.results as { agente: string; k: number; n: number; ap: number }[]) {
+          const f = filas.get(r.agente) ?? { agente: r.agente, porCarga: ordered.map(() => 0), aprobadasPorCarga: ordered.map(() => 0), fueraDeBase: 0, cosecha: 0 };
+          const k = n(r.k);
+          if (k === -2) f.cosecha += n(r.n);
+          else if (k === -1) f.fueraDeBase += n(r.n);
+          else {
+            f.porCarga[k] = (f.porCarga[k] ?? 0) + n(r.n);
+            f.aprobadasPorCarga[k] = (f.aprobadasPorCarga[k] ?? 0) + n(r.ap);
+          }
+          filas.set(r.agente, f);
+        }
+        ventasPorAgente = [...filas.values()]
+          .map((f) => {
+            const enBases = f.porCarga.reduce((t, x) => t + x, 0);
+            return { ...f, enBases, delMes: enBases + f.fueraDeBase, total: enBases + f.fueraDeBase + f.cosecha };
+          })
+          .sort((x, y) => y.enBases - x.enBases || y.total - x.total || x.agente.localeCompare(y.agente, "es"));
+      }
       const recorridos = porCarga.reduce((t, c) => t + c.llamados, 0);
       const toques = porCarga.reduce((t, c) => t + c.toques, 0);
       out.base = {
         total: baseUnicos,
         ventasEnBase,
         porCarga,
+        ventasPorAgente,
         recorridos: tipif ? { clientes: recorridos, recorrido: pct(recorridos, baseUnicos), toques, promedioToques: recorridos ? toques / recorridos : 0 } : null,
         cuadre: cuadre
           ? { llamadas: n(cuadre.llamadas), aBase: toques, fueraDeBase: n(cuadre.fuera), clientesFuera: n(cuadre.clientes_fuera), sinNiu: n(cuadre.sin_niu) }

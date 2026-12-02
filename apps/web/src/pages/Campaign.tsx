@@ -1117,16 +1117,35 @@ function BaseTab({ a, prev, open, setMonth }: Ctx) {
                     },
                     {
                       key: "contactados",
-                      label: "Con contacto",
+                      label: "Contactados",
                       align: "right" as const,
-                      render: (r: (typeof b.porCarga)[number]) => `${fmtInt.format(r.contactados)} (${fmtPct(share(r.contactados, r.llamados), 0)})`,
-                      sort: (r: (typeof b.porCarga)[number]) => share(r.contactados, r.llamados),
+                      render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.contactados),
+                      sort: (r: (typeof b.porCarga)[number]) => r.contactados,
+                    },
+                    {
+                      key: "contactabilidad",
+                      label: "Contactabilidad",
+                      align: "right" as const,
+                      render: (r: (typeof b.porCarga)[number]) => fmtPct(r.contactabilidad, 1),
+                      sort: (r: (typeof b.porCarga)[number]) => r.contactabilidad,
                     },
                   ]
                 : []),
               ...(a.ventas
                 ? [
                     { key: "ventas", label: "Ventas", align: "right" as const, render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.ventas), sort: (r: (typeof b.porCarga)[number]) => r.ventas },
+                    { key: "aprobadas", label: N.aprobadas, align: "right" as const, render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.aprobadas), sort: (r: (typeof b.porCarga)[number]) => r.aprobadas },
+                    ...(a.llamadas
+                      ? [
+                          {
+                            key: "conversion",
+                            label: "Conversión",
+                            align: "right" as const,
+                            render: (r: (typeof b.porCarga)[number]) => fmtPct(r.conversion, 1),
+                            sort: (r: (typeof b.porCarga)[number]) => r.conversion,
+                          },
+                        ]
+                      : []),
                     {
                       key: "penetracion",
                       label: "Penetración",
@@ -1140,6 +1159,8 @@ function BaseTab({ a, prev, open, setMonth }: Ctx) {
           />
         </ChartCard>
       )}
+
+      {b.ventasPorAgente && b.ventasPorAgente.length > 0 && <VentasAgenteBase b={b} nombreBase={(x) => (x.adicional ? x.nombre || "Base adicional" : label(x.dataset))} />}
 
       {b.cuadre && <CuadreTipificacion c={b.cuadre} bases={b.porCarga.map((x) => ({ nombre: x.adicional ? x.nombre || "Base adicional" : label(x.dataset), toques: x.toques }))} />}
 
@@ -3011,5 +3032,59 @@ export function Campaign() {
         />
       )}
     </>
+  );
+}
+
+/** Ventas de la sábana por agente y base: cada base, fuera de base, del mes, cosecha y total de la sábana. */
+function VentasAgenteBase({
+  b,
+  nombreBase,
+}: {
+  b: NonNullable<CampaignAnalysis["base"]>;
+  nombreBase: (x: NonNullable<CampaignAnalysis["base"]>["porCarga"][number]) => string;
+}) {
+  type Fila = NonNullable<NonNullable<CampaignAnalysis["base"]>["ventasPorAgente"]>[number];
+  const filas = b.ventasPorAgente!;
+  const suma = (f: (x: Fila) => number) => filas.reduce((t, x) => t + f(x), 0);
+  const total: Fila = {
+    agente: "Total",
+    porCarga: b.porCarga.map((_, k) => suma((x) => x.porCarga[k] ?? 0)),
+    aprobadasPorCarga: b.porCarga.map((_, k) => suma((x) => x.aprobadasPorCarga[k] ?? 0)),
+    enBases: suma((x) => x.enBases),
+    fueraDeBase: suma((x) => x.fueraDeBase),
+    delMes: suma((x) => x.delMes),
+    cosecha: suma((x) => x.cosecha),
+    total: suma((x) => x.total),
+  };
+  const conCosecha = total.cosecha > 0;
+  const num = (v: number) => (v ? fmtInt.format(v) : <span className="text-ink-faint">0</span>);
+  return (
+    <ChartCard title="Ventas por agente y base" note="Sábana del mes, cruce por NIU">
+      <DataTable
+        rows={filas}
+        initialSort="enBases"
+        maxRows={15}
+        totalRow={total}
+        cols={[
+          { key: "agente", label: "Agente", render: (r) => r.agente, sort: (r) => r.agente },
+          ...b.porCarga.map((c, k) => ({
+            key: `base${k}`,
+            label: nombreBase(c),
+            align: "right" as const,
+            render: (r: Fila) => num(r.porCarga[k] ?? 0),
+            sort: (r: Fila) => r.porCarga[k] ?? 0,
+          })),
+          ...(b.porCarga.length > 1 ? [{ key: "enBases", label: "En bases", align: "right" as const, render: (r: Fila) => num(r.enBases), sort: (r: Fila) => r.enBases }] : []),
+          { key: "fueraDeBase", label: "Fuera de base", align: "right" as const, render: (r: Fila) => num(r.fueraDeBase), sort: (r: Fila) => r.fueraDeBase },
+          ...(conCosecha
+            ? [
+                { key: "delMes", label: "Ventas del mes", align: "right" as const, render: (r: Fila) => num(r.delMes), sort: (r: Fila) => r.delMes },
+                { key: "cosecha", label: "Cosecha", align: "right" as const, render: (r: Fila) => num(r.cosecha), sort: (r: Fila) => r.cosecha },
+              ]
+            : []),
+          { key: "total", label: "Total sábana", align: "right" as const, render: (r: Fila) => fmtInt.format(r.total), sort: (r: Fila) => r.total },
+        ]}
+      />
+    </ChartCard>
   );
 }

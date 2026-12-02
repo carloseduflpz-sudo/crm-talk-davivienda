@@ -183,10 +183,28 @@ export interface CampaignAnalysis {
       toques: number;
       promedioToques: number;
       contactados: number;
+      /** Contactados ÷ clientes llamados, en %. */
+      contactabilidad: number;
+      /** Ventas de la sábana vendidas en el mes (sin cosecha) a los clientes nuevos de esta base. */
       ventas: number;
       aprobadas: number;
-      /** Ventas ÷ clientes nuevos, en %. */
+      /** Clientes nuevos de esta base con venta del mes en la sábana. */
+      clientesConVenta: number;
+      /** Clientes con venta ÷ contactados, en %. */
+      conversion: number;
+      /** Clientes con venta ÷ clientes nuevos, en %. */
       penetracion: number;
+    }[];
+    /** Ventas de la sábana por agente: por base (orden de porCarga), fuera de base y cosecha. Null sin sábana. */
+    ventasPorAgente: null | {
+      agente: string;
+      porCarga: number[];
+      aprobadasPorCarga: number[];
+      enBases: number;
+      fueraDeBase: number;
+      delMes: number;
+      cosecha: number;
+      total: number;
     }[];
     /** Todas las bases juntas (null sin tipificación del mes): clientes recorridos, % de la base, toques y promedio. */
     recorridos: null | { clientes: number; recorrido: number; toques: number; promedioToques: number };

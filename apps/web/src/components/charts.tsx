@@ -1040,9 +1040,12 @@ export function DataTable<T>({
   onRowClick,
   rowHint,
   isActive,
+  totalRow,
 }: {
   rows: T[];
   cols: Col<T>[];
+  /** Fila de totales al final: no se ordena ni se recorta. */
+  totalRow?: T;
   initialSort?: string;
   empty?: string;
   maxRows?: number;
@@ -1113,6 +1116,15 @@ export function DataTable<T>({
               </tr>
             );
           })}
+          {totalRow && (
+            <tr className="border-t-2 border-hair font-medium">
+              {cols.map((c, j) => (
+                <td key={c.key} className={`${pad} py-4 whitespace-nowrap text-ink ${c.align === "right" ? "text-right tabular-nums" : ""} ${j === 0 ? "" : ""}`}>
+                  {c.render(totalRow)}
+                </td>
+              ))}
+            </tr>
+          )}
         </tbody>
       </table>
       {sorted.length > maxRows && (

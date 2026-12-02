@@ -552,6 +552,41 @@ describe("bases adicionales", () => {
     expect(base.porCarga[0]!.nuevos + base.porCarga[1]!.nuevos + add.nuevos).toBe(base.total);
   });
 
+  it("ventas por base y por agente cuadran con la sábana (bases + fuera de base + cosecha = total)", async () => {
+    for (const q of ["", "&agente=Ana"]) {
+      const a = (await call("GET", `/analisis/tdc?mes=2026-09${q}`)).data.analysis as CampaignAnalysis;
+      const b = a.base!;
+      const filas = b.ventasPorAgente!;
+      expect(filas.length > 0).toBe(true);
+      // Total de la sábana (del mes + cosecha).
+      expect(filas.reduce((t, f) => t + f.total, 0)).toBe(a.ventas!.total);
+      expect(filas.reduce((t, f) => t + f.cosecha, 0)).toBe(a.ventas!.cosecha.total);
+      // Cada base: la suma de sus agentes es la venta de la base.
+      b.porCarga.forEach((c, k) => {
+        expect(filas.reduce((t, f) => t + f.porCarga[k]!, 0)).toBe(c.ventas);
+        expect(filas.reduce((t, f) => t + f.aprobadasPorCarga[k]!, 0)).toBe(c.aprobadas);
+      });
+      for (const f of filas) {
+        expect(f.enBases).toBe(f.porCarga.reduce((t, x) => t + x, 0));
+        expect(f.delMes).toBe(f.enBases + f.fueraDeBase);
+        expect(f.total).toBe(f.delMes + f.cosecha);
+      }
+      for (const c of b.porCarga) {
+        expect(c.contactabilidad).toBeCloseTo(c.llamados ? (c.contactados / c.llamados) * 100 : 0, 9);
+        expect(c.conversion).toBeCloseTo(c.contactados ? (c.clientesConVenta / c.contactados) * 100 : 0, 9);
+        expect(c.penetracion).toBeCloseTo(c.nuevos ? (c.clientesConVenta / c.nuevos) * 100 : 0, 9);
+        expect(c.clientesConVenta <= c.ventas).toBe(true);
+      }
+      if (!q) {
+        // Contra el archivo: ventas del mes a clientes de las bases, atribuidas a la primera base que los trajo.
+        const enBase = new Set([...basePrimeras, ...baseSegundas, ...adicional].map((r) => r.niu));
+        const ventasBases = sabanaSep.filter((r) => enBase.has(r.niu)).length;
+        expect(b.porCarga.reduce((t, c) => t + c.ventas, 0)).toBe(ventasBases);
+        expect(filas.reduce((t, f) => t + f.fueraDeBase, 0)).toBe(sabanaSep.length - ventasBases);
+      }
+    }
+  });
+
   it("reemplazar la base original conserva las adicionales", async () => {
     await load("tdc:base:primeras", "2026-09", basePrimeras);
     const base = ((await call("GET", "/analisis/tdc?mes=2026-09")).data.analysis as CampaignAnalysis).base!;
