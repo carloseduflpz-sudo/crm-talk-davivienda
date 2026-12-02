@@ -1062,7 +1062,9 @@ function BaseTab({ a, prev, open, setMonth }: Ctx) {
           title={b.porCarga.length > 1 ? "Bases del mes" : "Recorrido de la base"}
           note={
             b.porCarga.length > 1
-              ? "Base original y adicionales"
+              ? b.porCarga.some((x) => x.consolidado)
+                ? "Base original y adicionales · ventas del consolidado, estatus de la sábana"
+                : "Base original y adicionales"
               : "Recorrido, toques y promedio de toques"
           }
         >
@@ -1131,7 +1133,45 @@ function BaseTab({ a, prev, open, setMonth }: Ctx) {
                     },
                   ]
                 : []),
-              ...(a.ventas
+              ...(b.porCarga.some((x) => x.consolidado)
+                ? /* Con consolidado: las ventas son lo reportado al banco; la sábana da el estatus (aprobadas) y
+                     "En sábana" sirve de cuadre contra lo que el banco ya trae. */
+                  [
+                    {
+                      key: "ventas",
+                      label: "Ventas",
+                      align: "right" as const,
+                      render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.consolidado?.ventas ?? 0),
+                      sort: (r: (typeof b.porCarga)[number]) => r.consolidado?.ventas ?? 0,
+                    },
+                    ...(a.ventas
+                      ? [
+                          { key: "enSabana", label: "En sábana", align: "right" as const, render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.ventas), sort: (r: (typeof b.porCarga)[number]) => r.ventas },
+                          { key: "aprobadas", label: N.aprobadas, align: "right" as const, render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.aprobadas), sort: (r: (typeof b.porCarga)[number]) => r.aprobadas },
+                        ]
+                      : []),
+                    ...(a.llamadas
+                      ? [
+                          {
+                            key: "conversion",
+                            label: "Conversión",
+                            align: "right" as const,
+                            render: (r: (typeof b.porCarga)[number]) => fmtPct(r.consolidado?.conversion ?? 0, 1),
+                            sort: (r: (typeof b.porCarga)[number]) => r.consolidado?.conversion ?? 0,
+                          },
+                        ]
+                      : []),
+                    {
+                      key: "penetracion",
+                      label: "Penetración",
+                      align: "right" as const,
+                      render: (r: (typeof b.porCarga)[number]) => (
+                        <PctCell value={r.consolidado?.penetracion ?? 0} max={Math.max(...b.porCarga.map((x) => x.consolidado?.penetracion ?? 0), 0.0001)} digits={2} />
+                      ),
+                      sort: (r: (typeof b.porCarga)[number]) => r.consolidado?.penetracion ?? 0,
+                    },
+                  ]
+                : a.ventas
                 ? [
                     { key: "ventas", label: "Ventas", align: "right" as const, render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.ventas), sort: (r: (typeof b.porCarga)[number]) => r.ventas },
                     { key: "aprobadas", label: N.aprobadas, align: "right" as const, render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.aprobadas), sort: (r: (typeof b.porCarga)[number]) => r.aprobadas },

@@ -587,6 +587,32 @@ describe("bases adicionales", () => {
     }
   });
 
+  it("ventas de cada base con el consolidado (lo reportado al banco)", async () => {
+    for (const q of ["", "&agente=Luis"]) {
+      const a = (await call("GET", `/analisis/tdc?mes=2026-09${q}`)).data.analysis as CampaignAnalysis;
+      const b = a.base!;
+      // Cada cliente cuenta en la primera base que lo trajo, igual que los nuevos.
+      const vistos = new Set<string>();
+      const nuevosPorCarga = [[...basePrimeras], [...baseSegundas], [...adicional]].map((rows) => {
+        const n = new Set(rows.map((r) => r.niu).filter((x) => !vistos.has(x)));
+        n.forEach((x) => vistos.add(x));
+        return n;
+      });
+      const deAgente = crm.filter((c) => !q || c.agent === "Luis");
+      b.porCarga.forEach((c, k) => {
+        const ventas = deAgente.filter((v) => nuevosPorCarga[k]!.has(v.niu));
+        expect(c.consolidado).toMatchObject({ ventas: ventas.length, clientes: new Set(ventas.map((v) => v.niu)).size });
+        expect(c.consolidado!.conversion).toBeCloseTo(c.contactados ? (c.consolidado!.clientes / c.contactados) * 100 : 0, 9);
+        expect(c.consolidado!.penetracion).toBeCloseTo(c.nuevos ? (c.consolidado!.clientes / c.nuevos) * 100 : 0, 9);
+      });
+      // 555 no viene en ninguna base: no entra a ninguna.
+      expect(b.porCarga.reduce((t, c) => t + c.consolidado!.ventas, 0)).toBe(deAgente.filter((v) => vistos.has(v.niu)).length);
+    }
+    // Sin consolidado del mes no hay columna de consolidado.
+    const ago = (await call("GET", "/analisis/tdc?mes=2026-08")).data.analysis as CampaignAnalysis;
+    for (const c of ago.base?.porCarga ?? []) expect(c.consolidado).toBeNull();
+  });
+
   it("reemplazar la base original conserva las adicionales", async () => {
     await load("tdc:base:primeras", "2026-09", basePrimeras);
     const base = ((await call("GET", "/analisis/tdc?mes=2026-09")).data.analysis as CampaignAnalysis).base!;

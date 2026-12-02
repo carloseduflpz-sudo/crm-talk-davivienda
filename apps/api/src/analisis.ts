@@ -590,6 +590,8 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
       const effSql = efectivoSql.replace(/call_class/g, "c.call_class");
       // Ventas de la base: las vendidas en el mes (o sin fecha); la cosecha se vendió con la base de un mes anterior.
       const delMes = "(s.sale_date IS NULL OR substr(s.sale_date, 1, 7) >= ?)";
+      // Ventas del consolidado (lo reportado al banco) con fecha del mes: el de UPIN trae el año completo.
+      const crmDelMes = "(c.entered_at IS NULL OR substr(c.entered_at, 1, 7) = ?)";
       const perUpload = ordered.map((u, i) => {
         const earlier = ordered.slice(0, i).map((x) => x.id);
         const notEarlier = earlier.length ? ` AND niu NOT IN (SELECT niu FROM base_records WHERE upload_id IN (${placeholders(earlier.length)}))` : "";
@@ -604,12 +606,15 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
                     (SELECT COUNT(DISTINCT c.niu) FROM calls c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fl("c.")} AND ${effSql}) AS contactados,
                     (SELECT COUNT(DISTINCT s.niu) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes}) AS clientes_venta,
                     (SELECT COUNT(*) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes}) AS ventas,
-                    (SELECT COUNT(*) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes} AND s.status_class = 'aprobado') AS aprobadas`,
+                    (SELECT COUNT(*) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes} AND s.status_class = 'aprobado') AS aprobadas,
+                    (SELECT COUNT(*) FROM crm_sales c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fc("c.")} AND ${crmDelMes}) AS ventas_crm,
+                    (SELECT COUNT(DISTINCT c.niu) FROM crm_sales c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fc("c.")} AND ${crmDelMes}) AS clientes_crm`,
           )
           .bind(
             u.id, ...earlier, u.id, u.id,
             tipif?.id ?? null, ...fb, tipif?.id ?? null, ...fb, tipif?.id ?? null, ...fb,
             sabana?.id ?? null, ...fb, month, sabana?.id ?? null, ...fb, month, sabana?.id ?? null, ...fb, month,
+            crm?.id ?? null, ...fb, month, crm?.id ?? null, ...fb, month,
           );
       });
       // Cuadre con la tipificación: toda llamada del archivo es a un cliente de alguna base del mes, a un cliente que
@@ -686,6 +691,14 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
           clientesConVenta,
           conversion: pct(clientesConVenta, n(r.contactados)),
           penetracion: pct(clientesConVenta, nuevos),
+          consolidado: crm
+            ? {
+                ventas: n(r.ventas_crm),
+                clientes: n(r.clientes_crm),
+                conversion: pct(n(r.clientes_crm), n(r.contactados)),
+                penetracion: pct(n(r.clientes_crm), nuevos),
+              }
+            : null,
         };
       });
       // Agente × base: filas por agente, con la venta de cada base en el orden de porCarga.
