@@ -864,4 +864,16 @@ describe("perfiles de VICI (Seguros: DAVSEGU base, DAVSEGU2 RENO-REPO)", () => {
       { perfil: "DAVSEGU", base: "Base", llamadas: 2, sinNiu: 0 },
     ]);
   });
+
+  it("ventas acumuladas de la base: el consolidado del mes y los de los meses siguientes", async () => {
+    const venta = (niu: string, fecha: string) => ({ niu, agent: "Ana", enteredAt: fecha, product: "STP", extra: {} });
+    // Noviembre: 1 a RENO-REPO. Diciembre: 2 a RENO-REPO (una repetida en el de noviembre no cuenta dos veces) y 1 a la base.
+    await load("seguros:ventas", "2026-11", [venta("9003", "2026-11-27"), venta("9001", "2026-11-28"), venta("9004", "2026-12-01")]);
+    await load("seguros:ventas", "2026-12", [venta("9004", "2026-12-01"), venta("9003", "2026-12-02"), venta("9002", "2026-12-03")]);
+    const b = ((await call("GET", "/analisis/seguros?mes=2026-11")).data.analysis as CampaignAnalysis).base!;
+    const reno = b.porCarga.find((x) => x.dataset === "seguros:base:renorepo")!;
+    const base = b.porCarga.find((x) => x.dataset === "seguros:base")!;
+    expect(reno.consolidado).toMatchObject({ ventas: 1, clientes: 1, acumulado: { ventas: 3, clientes: 2, hasta: "2026-12" } });
+    expect(base.consolidado).toMatchObject({ ventas: 1, acumulado: { ventas: 2, clientes: 2, hasta: "2026-12" } });
+  });
 });

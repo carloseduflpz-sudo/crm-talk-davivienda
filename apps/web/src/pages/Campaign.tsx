@@ -1144,6 +1144,18 @@ function BaseTab({ a, prev, open, setMonth }: Ctx) {
                       render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.consolidado?.ventas ?? 0),
                       sort: (r: (typeof b.porCarga)[number]) => r.consolidado?.ventas ?? 0,
                     },
+                    // La base se sigue trabajando el mes siguiente: lo vendido desde que llegó, con los consolidados de los meses que siguen.
+                    ...(b.porCarga.some((x) => x.consolidado && x.consolidado.acumulado.hasta !== a.month)
+                      ? [
+                          {
+                            key: "acumulado",
+                            label: `Ventas a ${monthShort(b.porCarga.find((x) => x.consolidado)!.consolidado!.acumulado.hasta)}`,
+                            align: "right" as const,
+                            render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.consolidado?.acumulado.ventas ?? 0),
+                            sort: (r: (typeof b.porCarga)[number]) => r.consolidado?.acumulado.ventas ?? 0,
+                          },
+                        ]
+                      : []),
                     ...(a.ventas
                       ? [
                           { key: "enSabana", label: "En sábana", align: "right" as const, render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.ventas), sort: (r: (typeof b.porCarga)[number]) => r.ventas },

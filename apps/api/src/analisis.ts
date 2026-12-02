@@ -592,6 +592,11 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
       const delMes = "(s.sale_date IS NULL OR substr(s.sale_date, 1, 7) >= ?)";
       // Ventas del consolidado (lo reportado al banco) con fecha del mes: el de UPIN trae el año completo.
       const crmDelMes = "(c.entered_at IS NULL OR substr(c.entered_at, 1, 7) = ?)";
+      /* Ventas acumuladas de la base: lo que se le ha vendido desde el mes en que llegó, sumando los consolidados de ese
+         mes y de los siguientes (una base se sigue trabajando al mes siguiente). Cada consolidado aporta solo sus ventas
+         con fecha de su mes, así una venta que viene en dos consolidados no se cuenta dos veces. */
+      const ventasAcum = `v.campaign = ? AND v.kind = 'ventas' AND v.is_current = 1 AND v.month >= ? AND (c.entered_at IS NULL OR substr(c.entered_at, 1, 7) = v.month)`;
+      const mesesConsolidado = current.filter((u) => u.kind === "ventas" && month !== null && u.month >= month).map((u) => u.month).sort();
       const perUpload = ordered.map((u, i) => {
         const earlier = ordered.slice(0, i).map((x) => x.id);
         const notEarlier = earlier.length ? ` AND niu NOT IN (SELECT niu FROM base_records WHERE upload_id IN (${placeholders(earlier.length)}))` : "";
@@ -608,13 +613,18 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
                     (SELECT COUNT(*) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes}) AS ventas,
                     (SELECT COUNT(*) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes} AND s.status_class = 'aprobado') AS aprobadas,
                     (SELECT COUNT(*) FROM crm_sales c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fc("c.")} AND ${crmDelMes}) AS ventas_crm,
-                    (SELECT COUNT(DISTINCT c.niu) FROM crm_sales c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fc("c.")} AND ${crmDelMes}) AS clientes_crm`,
+                    (SELECT COUNT(DISTINCT c.niu) FROM crm_sales c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fc("c.")} AND ${crmDelMes}) AS clientes_crm,
+                    (SELECT COUNT(*) FROM crm_sales c JOIN b ON b.niu = c.niu JOIN uploads v ON v.id = c.upload_id
+                      WHERE ${ventasAcum}${fa("c.agent")}) AS ventas_acum,
+                    (SELECT COUNT(DISTINCT c.niu) FROM crm_sales c JOIN b ON b.niu = c.niu JOIN uploads v ON v.id = c.upload_id
+                      WHERE ${ventasAcum}${fa("c.agent")}) AS clientes_acum`,
           )
           .bind(
             u.id, ...earlier, u.id, u.id,
             tipif?.id ?? null, ...fb, tipif?.id ?? null, ...fb, tipif?.id ?? null, ...fb,
             sabana?.id ?? null, ...fb, month, sabana?.id ?? null, ...fb, month, sabana?.id ?? null, ...fb, month,
             crm?.id ?? null, ...fb, month, crm?.id ?? null, ...fb, month,
+            campaign, month, ...fb, campaign, month, ...fb,
           );
       });
       // Cuadre con la tipificación: toda llamada del archivo es a un cliente de alguna base del mes, a un cliente que
@@ -707,6 +717,7 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
                 clientes: n(r.clientes_crm),
                 conversion: pct(n(r.clientes_crm), n(r.contactados)),
                 penetracion: pct(n(r.clientes_crm), nuevos),
+                acumulado: { ventas: n(r.ventas_acum), clientes: n(r.clientes_acum), hasta: mesesConsolidado.at(-1) ?? month! },
               }
             : null,
         };

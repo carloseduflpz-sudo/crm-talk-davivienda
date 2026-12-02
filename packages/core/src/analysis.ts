@@ -196,7 +196,14 @@ export interface CampaignAnalysis {
       penetracion: number;
       /** Ventas del consolidado del mes (lo reportado al banco) a los clientes nuevos de esta base.
           Conversión y penetración con los clientes del consolidado. Null sin consolidado cargado. */
-      consolidado: null | { ventas: number; clientes: number; conversion: number; penetracion: number };
+      consolidado: null | {
+        ventas: number;
+        clientes: number;
+        conversion: number;
+        penetracion: number;
+        /** Desde el mes de la base hasta el último consolidado cargado (`hasta`, AAAA-MM): lo que se le ha vendido a la base. */
+        acumulado: { ventas: number; clientes: number; hasta: string };
+      };
     }[];
     /** Ventas de la sábana por agente: por base (orden de porCarga), fuera de base y cosecha. Null sin sábana. */
     ventasPorAgente: null | {
