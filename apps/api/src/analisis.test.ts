@@ -865,21 +865,21 @@ describe("perfiles de VICI (Seguros: DAVSEGU base, DAVSEGU2 RENO-REPO)", () => {
     ]);
   });
 
-  it("ventas de la base: solo las del consolidado del mes que se ve", async () => {
+  it("ventas por consolidado: RENO-REPO cuenta el de la base especial; el general va a la Base", async () => {
     const venta = (niu: string, fecha: string) => ({ niu, agent: "Ana", enteredAt: fecha, product: "STP", extra: {} });
-    await load("seguros:ventas", "2026-11", [venta("9003", "2026-11-27"), venta("9001", "2026-11-28"), venta("9004", "2026-12-01")]);
-    await load("seguros:ventas", "2026-12", [venta("9004", "2026-12-01"), venta("9003", "2026-12-02"), venta("9002", "2026-12-03")]);
+    const cargar = async (fileName: string, month: string, rows: unknown[]) => {
+      const c = await call("POST", "/cargas", { campaign: "seguros", dataset: "seguros:ventas", month, fileName, fileSha256: "a".repeat(64), rowsTotal: rows.length, rowsValid: rows.length, rowsDiscarded: 0 });
+      expect((await call("POST", `/cargas/${c.data.id}/filas`, { seq: 0, rows })).status).toBe(200);
+      expect((await call("POST", `/cargas/${c.data.id}/confirmar`, {})).status).toBe(200);
+    };
+    // General: 9003 (cliente de RENO-REPO, antes de que existiera el consolidado especial), 9001 (Base) y una de diciembre.
+    await cargar("CONSOLIDADO SEGUROS NOVIEMBRE.xlsx", "2026-11", [venta("9003", "2026-11-26"), venta("9001", "2026-11-28"), venta("9004", "2026-12-01")]);
+    // Base especial: 9001 también viene en la Base, pero la venta salió de la base especial.
+    await cargar("CONSOLIDADO_BASE ESPECIAL.xlsx", "2026-11", [venta("9001", "2026-11-27"), venta("9004", "2026-11-30")]);
     const nov = ((await call("GET", "/analisis/seguros?mes=2026-11")).data.analysis as CampaignAnalysis).base!;
-    // Noviembre: solo lo vendido en noviembre (la del 1 de diciembre que trae el de noviembre no cuenta).
-    expect(nov.porCarga.find((x) => x.dataset === "seguros:base:renorepo")!.consolidado).toMatchObject({ ventas: 1, clientes: 1 });
-    expect(nov.porCarga.find((x) => x.dataset === "seguros:base")!.consolidado).toMatchObject({ ventas: 1 });
-    // RENO-REPO se vuelve a cargar en diciembre: en diciembre, solo lo de diciembre.
-    await load("seguros:base:renorepo", "2026-12", [
-      { niu: "9003", profile: "B", extra: { Celular: "70000001" } },
-      { niu: "9004", profile: "B", extra: { Celular: "70000004" } },
-    ]);
-    const dic = ((await call("GET", "/analisis/seguros?mes=2026-12")).data.analysis as CampaignAnalysis).base!;
-    expect(dic.porCarga.find((x) => x.dataset === "seguros:base:renorepo")!.consolidado).toMatchObject({ ventas: 2, clientes: 2 });
+    expect(nov.porCarga.find((x) => x.dataset === "seguros:base:renorepo")!.consolidado).toMatchObject({ ventas: 2, clientes: 2 });
+    // La Base: la del general a su cliente (9001) y la del general a un cliente de RENO-REPO (9003). La de diciembre no.
+    expect(nov.porCarga.find((x) => x.dataset === "seguros:base")!.consolidado).toMatchObject({ ventas: 2, clientes: 2 });
   });
 });
 
@@ -900,6 +900,7 @@ describe("cargar un perfil de VICI o un consolidado solo no borra lo de los otro
   };
 
   it("tipificaciones: cada perfil reemplaza solo lo suyo", async () => {
+    await cargar("seguros:base:renorepo", "2026-12", "BASE RENO-REPO.xlsx", [{ niu: "9003", profile: "B", extra: { Celular: "70000001" } }]);
     await cargar("seguros:tipif", "2026-12", "TIPOLOGIAS DAVSEGU.xlsx", [llamada("DAVSEGU", "9001", "N"), llamada("DAVSEGU", "9002", "NI")]);
     await cargar("seguros:tipif", "2026-12", "TIPOLOGIAS DAVSEGU2.xlsx", [llamada("DAVSEGU2", "9003", "SALE")]);
     expect(await total()).toMatchObject({ llamadas: 3, perfiles: [["DAVSEGU", 2], ["DAVSEGU2", 1]] });

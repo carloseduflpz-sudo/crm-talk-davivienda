@@ -18,6 +18,9 @@ export interface DatasetDef {
   /** Bases: perfiles (campañas) de VICI donde se trabaja esta base. Las llamadas de ese perfil que vienen sin NIU
       se buscan por teléfono solo en esta base, y el cuadre muestra cada perfil con su base. */
   perfilesVici?: readonly string[];
+  /** Bases con su propio consolidado de ventas (ver fuenteConsolidado): sus ventas son las de ese consolidado, sea el
+      cliente que sea; las del consolidado general no le cuentan. */
+  fuenteConsolidado?: "Base especial";
 }
 
 export interface CampaignDef {
@@ -128,7 +131,7 @@ export const CAMPAIGNS: readonly CampaignDef[] = [
     datasets: [
       { id: "seguros:sabana", kind: "sabana", label: "Sábana", source: "Reporte de Seguros (hoja BASE)" },
       { id: "seguros:base", kind: "base", label: "Base", source: "Base Compras y Retiros Protegidos", perfilesVici: ["DAVSEGU"] },
-      { id: "seguros:base:renorepo", kind: "base", label: "Base RENO-REPO", source: "Base complementaria RENO-REPO", perfilesVici: ["DAVSEGU2"] },
+      { id: "seguros:base:renorepo", kind: "base", label: "Base RENO-REPO", source: "Base complementaria RENO-REPO", perfilesVici: ["DAVSEGU2"], fuenteConsolidado: "Base especial" },
       tipif("seguros"),
       ventasCrm("seguros"),
     ],

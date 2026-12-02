@@ -592,8 +592,27 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
       const delMes = "(s.sale_date IS NULL OR substr(s.sale_date, 1, 7) >= ?)";
       // Ventas del consolidado (lo reportado al banco) con fecha del mes: el de UPIN trae el año completo.
       const crmDelMes = "(c.entered_at IS NULL OR substr(c.entered_at, 1, 7) = ?)";
+      /* Ventas por consolidado: una base con su propio consolidado (Seguros: RENO-REPO, el de la base especial) cuenta
+         todas las ventas de ese consolidado, sea el cliente que sea. Las del consolidado general van a las demás bases
+         por cliente, y las que son a clientes de esas bases con consolidado propio, a la primera base sin él. */
+      const fuenteBase = (u: CurrentUpload) => (isCampaignCode(campaign) ? getCampaign(campaign).datasets.find((d) => d.id === u.dataset)?.fuenteConsolidado : undefined);
+      const conFuente = ordered.filter((u) => fuenteBase(u));
+      const fuentes = [...new Set(conFuente.map((u) => fuenteBase(u)!))];
+      const primeraGeneral = ordered.find((u) => !fuenteBase(u));
+      const fuenteSql = "COALESCE(json_extract(c.extra, '$.Fuente'), 'General')";
+      const ventasDeLaBase = (u: CurrentUpload): { sql: string; binds: unknown[] } => {
+        const f = fuenteBase(u);
+        if (f) return { sql: ` AND ${fuenteSql} = ?`, binds: [f] };
+        if (!fuentes.length) return { sql: " AND c.niu IN (SELECT niu FROM b)", binds: [] };
+        const extra = u === primeraGeneral ? ` OR c.niu IN (SELECT niu FROM base_records WHERE upload_id IN (${placeholders(conFuente.length)}))` : "";
+        return {
+          sql: ` AND ${fuenteSql} NOT IN (${placeholders(fuentes.length)}) AND (c.niu IN (SELECT niu FROM b)${extra})`,
+          binds: [...fuentes, ...(u === primeraGeneral ? conFuente.map((x) => x.id) : [])],
+        };
+      };
       const perUpload = ordered.map((u, i) => {
         const earlier = ordered.slice(0, i).map((x) => x.id);
+        const vb = ventasDeLaBase(u);
         const notEarlier = earlier.length ? ` AND niu NOT IN (SELECT niu FROM base_records WHERE upload_id IN (${placeholders(earlier.length)}))` : "";
         return db
           .prepare(
@@ -607,14 +626,14 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
                     (SELECT COUNT(DISTINCT s.niu) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes}) AS clientes_venta,
                     (SELECT COUNT(*) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes}) AS ventas,
                     (SELECT COUNT(*) FROM bank_sales s JOIN b ON b.niu = s.niu WHERE s.upload_id = ?${fs("s.")} AND ${delMes} AND s.status_class = 'aprobado') AS aprobadas,
-                    (SELECT COUNT(*) FROM crm_sales c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fc("c.")} AND ${crmDelMes}) AS ventas_crm,
-                    (SELECT COUNT(DISTINCT c.niu) FROM crm_sales c JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fc("c.")} AND ${crmDelMes}) AS clientes_crm`,
+                    (SELECT COUNT(*) FROM crm_sales c WHERE c.upload_id = ?${fc("c.")} AND ${crmDelMes}${vb.sql}) AS ventas_crm,
+                    (SELECT COUNT(DISTINCT c.niu) FROM crm_sales c WHERE c.upload_id = ?${fc("c.")} AND ${crmDelMes}${vb.sql}) AS clientes_crm`,
           )
           .bind(
             u.id, ...earlier, u.id, u.id,
             tipif?.id ?? null, ...fb, tipif?.id ?? null, ...fb, tipif?.id ?? null, ...fb,
             sabana?.id ?? null, ...fb, month, sabana?.id ?? null, ...fb, month, sabana?.id ?? null, ...fb, month,
-            crm?.id ?? null, ...fb, month, crm?.id ?? null, ...fb, month,
+            crm?.id ?? null, ...fb, month, ...vb.binds, crm?.id ?? null, ...fb, month, ...vb.binds,
           );
       });
       // Cuadre con la tipificación: toda llamada del archivo es a un cliente de alguna base del mes, a un cliente que
