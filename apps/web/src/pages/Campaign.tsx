@@ -1063,7 +1063,7 @@ function BaseTab({ a, prev, open, setMonth }: Ctx) {
           note={
             b.porCarga.length > 1
               ? b.porCarga.some((x) => x.consolidado)
-                ? "Base original y adicionales · ventas del consolidado de cada mes, estatus de la sábana"
+                ? "Base original y adicionales · ventas del consolidado del mes, estatus de la sábana"
                 : "Base original y adicionales"
               : "Recorrido, toques y promedio de toques"
           }
@@ -1137,37 +1137,13 @@ function BaseTab({ a, prev, open, setMonth }: Ctx) {
                 ? /* Con consolidado: las ventas son lo reportado al banco; la sábana da el estatus (aprobadas) y
                      "En sábana" sirve de cuadre contra lo que el banco ya trae. */
                   [
-                    /* La base se sigue trabajando (y se vuelve a cargar) el mes siguiente: si hay consolidado de otros meses,
-                       una columna por mes con lo vendido a los clientes de la base, y el total. */
-                    ...(() => {
-                      type Fila = (typeof b.porCarga)[number];
-                      const meses = [...new Set(b.porCarga.flatMap((x) => x.consolidado?.porMes.map((p) => p.month) ?? []))].sort();
-                      if (meses.length <= 1 || meses.every((m) => m === a.month))
-                        return [
-                          {
-                            key: "ventas",
-                            label: "Ventas",
-                            align: "right" as const,
-                            render: (r: Fila) => fmtInt.format(r.consolidado?.ventas ?? 0),
-                            sort: (r: Fila) => r.consolidado?.ventas ?? 0,
-                          },
-                        ];
-                      const de = (r: Fila, m: string) => r.consolidado?.porMes.find((p) => p.month === m)?.ventas;
-                      const total = (r: Fila) => (r.consolidado?.porMes ?? []).reduce((t, p) => t + p.ventas, 0);
-                      return [
-                        ...meses.map((m) => ({
-                          key: `ventas-${m}`,
-                          label: `Ventas ${monthShort(m)}`,
-                          align: "right" as const,
-                          render: (r: Fila) => {
-                            const v = de(r, m);
-                            return v === undefined ? "—" : fmtInt.format(v);
-                          },
-                          sort: (r: Fila) => de(r, m) ?? -1,
-                        })),
-                        { key: "ventasTotal", label: "Total ventas", align: "right" as const, render: (r: Fila) => fmtInt.format(total(r)), sort: (r: Fila) => total(r) },
-                      ];
-                    })(),
+                    {
+                      key: "ventas",
+                      label: "Ventas",
+                      align: "right" as const,
+                      render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.consolidado?.ventas ?? 0),
+                      sort: (r: (typeof b.porCarga)[number]) => r.consolidado?.ventas ?? 0,
+                    },
                     ...(a.ventas
                       ? [
                           { key: "enSabana", label: "En sábana", align: "right" as const, render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.ventas), sort: (r: (typeof b.porCarga)[number]) => r.ventas },

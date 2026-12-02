@@ -865,25 +865,20 @@ describe("perfiles de VICI (Seguros: DAVSEGU base, DAVSEGU2 RENO-REPO)", () => {
     ]);
   });
 
-  it("ventas de la base por mes: el consolidado del mes y los de los meses siguientes", async () => {
+  it("ventas de la base: solo las del consolidado del mes que se ve", async () => {
     const venta = (niu: string, fecha: string) => ({ niu, agent: "Ana", enteredAt: fecha, product: "STP", extra: {} });
-    // Noviembre: 1 a RENO-REPO. Diciembre: 2 a RENO-REPO (una repetida en el de noviembre no cuenta dos veces) y 1 a la base.
     await load("seguros:ventas", "2026-11", [venta("9003", "2026-11-27"), venta("9001", "2026-11-28"), venta("9004", "2026-12-01")]);
     await load("seguros:ventas", "2026-12", [venta("9004", "2026-12-01"), venta("9003", "2026-12-02"), venta("9002", "2026-12-03")]);
-    const b = ((await call("GET", "/analisis/seguros?mes=2026-11")).data.analysis as CampaignAnalysis).base!;
-    const reno = b.porCarga.find((x) => x.dataset === "seguros:base:renorepo")!;
-    const base = b.porCarga.find((x) => x.dataset === "seguros:base")!;
-    expect(reno.consolidado).toMatchObject({ ventas: 1, clientes: 1 });
-    expect(reno.consolidado!.porMes).toEqual([{ month: "2026-11", ventas: 1 }, { month: "2026-12", ventas: 2 }]);
-    expect(base.consolidado!.porMes).toEqual([{ month: "2026-11", ventas: 1 }, { month: "2026-12", ventas: 1 }]);
-    // RENO-REPO se vuelve a cargar en diciembre: en diciembre se ven noviembre y diciembre.
+    const nov = ((await call("GET", "/analisis/seguros?mes=2026-11")).data.analysis as CampaignAnalysis).base!;
+    // Noviembre: solo lo vendido en noviembre (la del 1 de diciembre que trae el de noviembre no cuenta).
+    expect(nov.porCarga.find((x) => x.dataset === "seguros:base:renorepo")!.consolidado).toMatchObject({ ventas: 1, clientes: 1 });
+    expect(nov.porCarga.find((x) => x.dataset === "seguros:base")!.consolidado).toMatchObject({ ventas: 1 });
+    // RENO-REPO se vuelve a cargar en diciembre: en diciembre, solo lo de diciembre.
     await load("seguros:base:renorepo", "2026-12", [
       { niu: "9003", profile: "B", extra: { Celular: "70000001" } },
       { niu: "9004", profile: "B", extra: { Celular: "70000004" } },
     ]);
     const dic = ((await call("GET", "/analisis/seguros?mes=2026-12")).data.analysis as CampaignAnalysis).base!;
-    const renoDic = dic.porCarga.find((x) => x.dataset === "seguros:base:renorepo")!;
-    expect(renoDic.consolidado).toMatchObject({ ventas: 2 });
-    expect(renoDic.consolidado!.porMes).toEqual([{ month: "2026-11", ventas: 1 }, { month: "2026-12", ventas: 2 }]);
+    expect(dic.porCarga.find((x) => x.dataset === "seguros:base:renorepo")!.consolidado).toMatchObject({ ventas: 2, clientes: 2 });
   });
 });
