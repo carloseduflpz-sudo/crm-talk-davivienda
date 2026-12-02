@@ -824,3 +824,44 @@ describe("evaluación PCBM (TDC)", () => {
     expect(up.etapas.reduce((t, e) => t + e.ventas, 0)).toBe(up.total.ventas);
   });
 });
+
+describe("perfiles de VICI (Seguros: DAVSEGU base, DAVSEGU2 RENO-REPO)", () => {
+  it("las llamadas sin NIU se buscan solo en la base de su perfil y el estatus de VICI da el resultado", async () => {
+    // Base: 1 y 2. RENO-REPO: 3 y 4. El teléfono 70000001 está en las dos bases (cliente 1 y cliente 3).
+    await load("seguros:base", "2026-11", [
+      { niu: "9001", profile: "A", extra: { TelNotificaciones: "70000001" } },
+      { niu: "9002", profile: "A", extra: { TelNotificaciones: "70000002" } },
+    ]);
+    const c = await call("POST", "/cargas", {
+      campaign: "seguros", dataset: "seguros:base:renorepo", month: "2026-11", fileName: "RENO-REPO.xlsx", fileSha256: "e".repeat(64),
+      rowsTotal: 2, rowsValid: 2, rowsDiscarded: 0, mode: "reemplazar",
+    });
+    expect(c.status, String(c.data.error)).toBe(201);
+    expect((await call("POST", `/cargas/${c.data.id}/filas`, { seq: 0, rows: [
+      { niu: "9003", profile: "B", extra: { TelTrabajo: "22000003", Celular: "70000001" } },
+      { niu: "9004", profile: "B", extra: { Celular: "70000004" } },
+    ] })).status).toBe(200);
+    expect((await call("POST", `/cargas/${c.data.id}/confirmar`, {})).status).toBe(200);
+    const llamada = (phone: string, perfil: string, status: string, niu = "", tipologia = "Sin tipificar", category = "Sin tipificar") => ({
+      niu, agent: "Ana", calledAt: "2026-11-27T10:00:00", category, tipologia, phone, extra: { PerfilVici: perfil, EstadoVici: status },
+    });
+    await load("seguros:tipif", "2026-11", [
+      llamada("70000001", "DAVSEGU", "N", "9001", "No contesta", "No contacto"), // con NIU de la base
+      llamada("70000001", "DAVSEGU2", "NI"), // mismo teléfono, perfil de RENO-REPO → cliente 3, no el 1
+      llamada("70000004", "DAVSEGU2", "SALE"), // → cliente 4, venta
+      llamada("70000002", "DAVSEGU2", "N"), // teléfono de la base, pero el perfil es RENO-REPO → sin cliente
+      llamada("70000002", "DAVSEGU", "N"), // → cliente 2
+    ]);
+    const a = (await call("GET", "/analisis/seguros?mes=2026-11")).data.analysis as CampaignAnalysis;
+    const b = a.base!;
+    const reno = b.porCarga.find((x) => x.dataset === "seguros:base:renorepo")!;
+    const base = b.porCarga.find((x) => x.dataset === "seguros:base")!;
+    expect(reno).toMatchObject({ llamados: 2, toques: 2, contactados: 2 });
+    expect(base).toMatchObject({ llamados: 2, toques: 2, contactados: 0 });
+    expect(b.cuadre).toMatchObject({ llamadas: 5, aBase: 4, sinNiu: 1, fueraDeBase: 0 });
+    expect(b.cuadre!.porPerfil).toEqual([
+      { perfil: "DAVSEGU2", base: "Base RENO-REPO", llamadas: 3, sinNiu: 1 },
+      { perfil: "DAVSEGU", base: "Base", llamadas: 2, sinNiu: 0 },
+    ]);
+  });
+});

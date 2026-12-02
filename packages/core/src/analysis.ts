@@ -212,7 +212,15 @@ export interface CampaignAnalysis {
     /** Todas las bases juntas (null sin tipificación del mes): clientes recorridos, % de la base, toques y promedio. */
     recorridos: null | { clientes: number; recorrido: number; toques: number; promedioToques: number };
     /** Cuadre con la tipificación: llamadas del archivo = a clientes de las bases + a clientes fuera de base + sin NIU. */
-    cuadre: null | { llamadas: number; aBase: number; fueraDeBase: number; clientesFuera: number; sinNiu: number };
+    cuadre: null | {
+      llamadas: number;
+      aBase: number;
+      fueraDeBase: number;
+      clientesFuera: number;
+      sinNiu: number;
+      /** Llamadas por perfil de VICI, con la base que se trabaja en ese perfil y cuántas quedaron sin cliente. Vacío si el archivo no trae perfil. */
+      porPerfil: { perfil: string; base: string | null; llamadas: number; sinNiu: number }[];
+    };
     porArchivo: { dataset: string; registros: number; unicos: number }[];
     porPerfil: ProfileRow[];
     historial: { month: string; dataset: string; unicos: number }[];

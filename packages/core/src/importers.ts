@@ -191,6 +191,8 @@ const VICI: Profile = {
     Telefono: [["phone_number", "telefono", "phone"]],
     // Estatus que el agente marca en VICI (SALE, NI, N…): resultado de la llamada cuando no hay tipología.
     EstadoVici: ["status"],
+    // Perfil (campaña) de VICI donde se hizo la llamada: cada base se trabaja en su perfil (DAVSEGU, DAVSEGU2…).
+    PerfilVici: ["campaign_id"],
   },
   transform(rec) {
     // El marcador automático no es un agente: esas llamadas quedan "Sin asignar".

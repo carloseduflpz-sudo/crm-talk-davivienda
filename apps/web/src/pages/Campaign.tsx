@@ -1267,6 +1267,23 @@ function CuadreTipificacion({ c, bases }: { c: NonNullable<NonNullable<CampaignA
           <dd className="tabular-nums text-ink">{fmtInt.format(c.llamadas)}</dd>
         </div>
       </dl>
+      {c.porPerfil.length > 0 && (
+        <>
+          <h4 className="mt-5 text-[13px] font-semibold text-ink">Por perfil de VICI</h4>
+          <dl className="mt-1 divide-y divide-hair text-[14px]">
+            {c.porPerfil.map((p) => (
+              <div key={p.perfil} className="flex items-baseline justify-between gap-4 py-2">
+                <dt className="text-ink-soft">
+                  {p.perfil}
+                  {p.base && <span className="ml-2 text-[12px]">({p.base})</span>}
+                  {p.sinNiu > 0 && <span className="ml-2 text-[12px]">· {fmtInt.format(p.sinNiu)} sin NIU</span>}
+                </dt>
+                <dd className="tabular-nums text-ink">{fmtInt.format(p.llamadas)}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
       <p className={`mt-3 text-[13px] font-medium ${cuadra ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
         {cuadra ? `Cuadra con la tipificación: ${fmtInt.format(c.llamadas)} llamadas.` : `Diferencia: ${fmtInt.format(suma)} toques contra ${fmtInt.format(c.llamadas)} llamadas en la tipificación.`}
       </p>

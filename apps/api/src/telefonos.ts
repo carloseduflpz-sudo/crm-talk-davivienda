@@ -6,6 +6,7 @@
    1. otra llamada del mismo archivo, al mismo teléfono, que sí trae el NIU;
    2. si no, las columnas de teléfono o celular de las bases vigentes del mes.
    Corre solo al confirmar unas tipificaciones o una base; nadie tiene que hacer nada. */
+import { getCampaign, isCampaignCode } from "@crm/core";
 import type { Env } from "./env";
 
 /** Quita lo que no es dígito (SQLite no tiene expresiones regulares) y deja los últimos 8. */
@@ -29,28 +30,48 @@ async function telefonosDeBase(env: Env, uploadId: string): Promise<void> {
   ]);
 }
 
-/** Une a su cliente las llamadas sin NIU de las tipificaciones vigentes de una campaña y mes. Devuelve cuántas unió. */
+/** Perfil de VICI → bases donde se trabaja (según campaigns.ts). */
+function perfilesDeBases(campaign: string, bases: { id: string; dataset: string }[]): Map<string, string[]> {
+  const m = new Map<string, string[]>();
+  if (!isCampaignCode(campaign)) return m;
+  for (const ds of getCampaign(campaign).datasets)
+    for (const p of ds.perfilesVici ?? []) m.set(p.toUpperCase(), bases.filter((b) => b.dataset === ds.id).map((b) => b.id));
+  return m;
+}
+
+/** Une a su cliente las llamadas sin NIU de las tipificaciones vigentes de una campaña y mes. Devuelve cuántas unió.
+    Si la campaña trabaja cada base en su propio perfil de VICI, las llamadas de ese perfil se buscan solo en su base
+    (y en otras llamadas del mismo perfil): un teléfono que se repite en otra base no las cambia de base. */
 export async function unirLlamadasPorTelefono(env: Env, campaign: string, month: string): Promise<number> {
-  const { results } = await env.DB.prepare("SELECT id, kind FROM uploads WHERE campaign = ? AND month = ? AND is_current = 1 AND kind IN ('tipif', 'base')")
+  const { results } = await env.DB.prepare("SELECT id, kind, dataset FROM uploads WHERE campaign = ? AND month = ? AND is_current = 1 AND kind IN ('tipif', 'base')")
     .bind(campaign, month)
-    .all<{ id: string; kind: string }>();
+    .all<{ id: string; kind: string; dataset: string }>();
   const tipif = results.find((u) => u.kind === "tipif");
   if (!tipif) return 0;
-  const bases = results.filter((u) => u.kind === "base").map((u) => u.id);
+  const baseRows = results.filter((u) => u.kind === "base");
+  const bases = baseRows.map((u) => u.id);
   for (const id of bases) await telefonosDeBase(env, id);
-  const inBases = bases.length ? `SELECT p.niu FROM base_phones p WHERE p.phone = calls.phone AND p.upload_id IN (${bases.map(() => "?").join(", ")}) LIMIT 1` : "SELECT NULL";
   const sinNiu = env.DB.prepare("SELECT COUNT(*) AS n FROM calls WHERE upload_id = ? AND niu = ''").bind(tipif.id);
   const antes = Number((await sinNiu.first<{ n: number }>())?.n ?? 0);
   if (!antes) return 0;
-  await env.DB.prepare(
-    `UPDATE calls SET niu = COALESCE(
-        (SELECT c2.niu FROM calls c2 WHERE c2.upload_id = ? AND c2.phone = calls.phone AND c2.niu <> '' LIMIT 1),
-        (${inBases}),
-        '')
-      WHERE upload_id = ? AND niu = '' AND phone IS NOT NULL`,
-  )
-    .bind(tipif.id, ...bases, tipif.id)
-    .run();
+  const perfil = "UPPER(COALESCE(json_extract(calls.extra, '$.PerfilVici'), ''))";
+  const unir = (ids: string[], filtro: string, args: unknown[], mismoPerfil: boolean) => {
+    const inBases = ids.length ? `SELECT p.niu FROM base_phones p WHERE p.phone = calls.phone AND p.upload_id IN (${ids.map(() => "?").join(", ")}) LIMIT 1` : "SELECT NULL";
+    const otra = mismoPerfil ? ` AND UPPER(COALESCE(json_extract(c2.extra, '$.PerfilVici'), '')) = ${perfil}` : "";
+    return env.DB.prepare(
+      `UPDATE calls SET niu = COALESCE(
+          (SELECT c2.niu FROM calls c2 WHERE c2.upload_id = ? AND c2.phone = calls.phone AND c2.niu <> ''${otra} LIMIT 1),
+          (${inBases}),
+          '')
+        WHERE upload_id = ? AND niu = '' AND phone IS NOT NULL${filtro}`,
+    ).bind(tipif.id, ...ids, tipif.id, ...args);
+  };
+  const porPerfil = perfilesDeBases(campaign, baseRows);
+  const perfiles = [...porPerfil.keys()];
+  const stmts = perfiles.map((p) => unir(porPerfil.get(p)!, ` AND ${perfil} = ?`, [p], true));
+  // El resto (sin perfil o con un perfil que no es de ninguna base): en todas las bases, como siempre.
+  stmts.push(unir(bases, perfiles.length ? ` AND ${perfil} NOT IN (${perfiles.map(() => "?").join(", ")})` : "", perfiles, false));
+  await env.DB.batch(stmts);
   const despues = Number((await sinNiu.first<{ n: number }>())?.n ?? 0);
   return antes - despues;
 }

@@ -15,6 +15,9 @@ export interface DatasetDef {
   label: string;
   /** De dónde sale el archivo, para orientar a quien carga. */
   source: string;
+  /** Bases: perfiles (campañas) de VICI donde se trabaja esta base. Las llamadas de ese perfil que vienen sin NIU
+      se buscan por teléfono solo en esta base, y el cuadre muestra cada perfil con su base. */
+  perfilesVici?: readonly string[];
 }
 
 export interface CampaignDef {
@@ -124,8 +127,8 @@ export const CAMPAIGNS: readonly CampaignDef[] = [
     rejected: ["CANCELADO POR SOLICITUD", "EN MORA"],
     datasets: [
       { id: "seguros:sabana", kind: "sabana", label: "Sábana", source: "Reporte de Seguros (hoja BASE)" },
-      { id: "seguros:base", kind: "base", label: "Base", source: "Base Compras y Retiros Protegidos" },
-      { id: "seguros:base:renorepo", kind: "base", label: "Base RENO-REPO", source: "Base complementaria RENO-REPO" },
+      { id: "seguros:base", kind: "base", label: "Base", source: "Base Compras y Retiros Protegidos", perfilesVici: ["DAVSEGU"] },
+      { id: "seguros:base:renorepo", kind: "base", label: "Base RENO-REPO", source: "Base complementaria RENO-REPO", perfilesVici: ["DAVSEGU2"] },
       tipif("seguros"),
       ventasCrm("seguros"),
     ],

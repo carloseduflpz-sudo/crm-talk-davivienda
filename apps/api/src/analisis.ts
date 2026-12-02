@@ -631,6 +631,13 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
                  FROM calls c LEFT JOIN b ON b.niu = c.niu WHERE c.upload_id = ?${fl("c.")}`,
             )
             .bind(JSON.stringify(baseIds), tipif.id, ...fb),
+          // Por perfil de VICI (cada base se trabaja en su perfil): llamadas y cuántas quedaron sin cliente.
+          db
+            .prepare(
+              `SELECT UPPER(COALESCE(json_extract(c.extra, '$.PerfilVici'), '')) AS perfil, COUNT(*) AS llamadas, SUM(COALESCE(c.niu, '') = '') AS sin_niu
+                 FROM calls c WHERE c.upload_id = ?${fl("c.")} GROUP BY 1 ORDER BY 2 DESC`,
+            )
+            .bind(tipif.id, ...fb),
         );
       // Penetración: clientes de la base (original y adicionales) con venta en la sábana del mes, por NIU.
       stmts.splice(
@@ -664,6 +671,9 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
       const enBaseN = (enBase!.results[0] as { n: number | null } | undefined)?.n;
       ventasEnBase = enBaseN === null || enBaseN === undefined ? null : n(enBaseN);
       const cuadre = tipif ? (resto.shift()!.results[0] as Record<string, number> | undefined) : undefined;
+      const cuadrePerfiles = tipif ? (resto.shift()!.results as { perfil: string; llamadas: number; sin_niu: number }[]) : [];
+      const basePorPerfil = new Map<string, string>();
+      if (isCampaignCode(campaign)) for (const ds of getCampaign(campaign).datasets) for (const p of ds.perfilesVici ?? []) basePorPerfil.set(p.toUpperCase(), ds.label);
       const cargas = resto;
       baseUnicos = n((unicos!.results[0] as { n: number } | undefined)?.n);
       const porCarga = ordered.map((u, i) => {
@@ -732,7 +742,16 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
         ventasPorAgente,
         recorridos: tipif ? { clientes: recorridos, recorrido: pct(recorridos, baseUnicos), toques, promedioToques: recorridos ? toques / recorridos : 0 } : null,
         cuadre: cuadre
-          ? { llamadas: n(cuadre.llamadas), aBase: toques, fueraDeBase: n(cuadre.fuera), clientesFuera: n(cuadre.clientes_fuera), sinNiu: n(cuadre.sin_niu) }
+          ? {
+              llamadas: n(cuadre.llamadas),
+              aBase: toques,
+              fueraDeBase: n(cuadre.fuera),
+              clientesFuera: n(cuadre.clientes_fuera),
+              sinNiu: n(cuadre.sin_niu),
+              porPerfil: cuadrePerfiles.some((r) => r.perfil)
+                ? cuadrePerfiles.map((r) => ({ perfil: r.perfil || "Sin perfil", base: basePorPerfil.get(r.perfil) ?? null, llamadas: n(r.llamadas), sinNiu: n(r.sin_niu) }))
+                : [],
+            }
           : null,
         porArchivo: (porArchivo!.results as { dataset: string; registros: number; unicos: number }[]).map((r) => ({ dataset: r.dataset, registros: n(r.registros), unicos: n(r.unicos) })),
         historial: (historial!.results as { month: string; dataset: string; unicos: number }[]).map((r) => ({ month: r.month, dataset: r.dataset, unicos: n(r.unicos) })),
