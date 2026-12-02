@@ -201,8 +201,9 @@ export interface CampaignAnalysis {
         clientes: number;
         conversion: number;
         penetracion: number;
-        /** Desde el mes de la base hasta el último consolidado cargado (`hasta`, AAAA-MM): lo que se le ha vendido a la base. */
-        acumulado: { ventas: number; clientes: number; hasta: string };
+        /** Ventas del consolidado de cada mes a los clientes de esta base: desde el mes anterior (si esta misma base también
+            se cargó ese mes) hasta el último consolidado cargado. */
+        porMes: { month: string; ventas: number }[];
       };
     }[];
     /** Ventas de la sábana por agente: por base (orden de porCarga), fuera de base y cosecha. Null sin sábana. */

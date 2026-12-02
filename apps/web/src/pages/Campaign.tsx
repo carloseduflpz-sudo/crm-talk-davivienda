@@ -1063,7 +1063,7 @@ function BaseTab({ a, prev, open, setMonth }: Ctx) {
           note={
             b.porCarga.length > 1
               ? b.porCarga.some((x) => x.consolidado)
-                ? "Base original y adicionales · ventas del consolidado, estatus de la sábana"
+                ? "Base original y adicionales · ventas del consolidado de cada mes, estatus de la sábana"
                 : "Base original y adicionales"
               : "Recorrido, toques y promedio de toques"
           }
@@ -1137,25 +1137,37 @@ function BaseTab({ a, prev, open, setMonth }: Ctx) {
                 ? /* Con consolidado: las ventas son lo reportado al banco; la sábana da el estatus (aprobadas) y
                      "En sábana" sirve de cuadre contra lo que el banco ya trae. */
                   [
-                    {
-                      key: "ventas",
-                      label: "Ventas",
-                      align: "right" as const,
-                      render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.consolidado?.ventas ?? 0),
-                      sort: (r: (typeof b.porCarga)[number]) => r.consolidado?.ventas ?? 0,
-                    },
-                    // La base se sigue trabajando el mes siguiente: lo vendido desde que llegó, con los consolidados de los meses que siguen.
-                    ...(b.porCarga.some((x) => x.consolidado && x.consolidado.acumulado.hasta !== a.month)
-                      ? [
+                    /* La base se sigue trabajando (y se vuelve a cargar) el mes siguiente: si hay consolidado de otros meses,
+                       una columna por mes con lo vendido a los clientes de la base, y el total. */
+                    ...(() => {
+                      type Fila = (typeof b.porCarga)[number];
+                      const meses = [...new Set(b.porCarga.flatMap((x) => x.consolidado?.porMes.map((p) => p.month) ?? []))].sort();
+                      if (meses.length <= 1 || meses.every((m) => m === a.month))
+                        return [
                           {
-                            key: "acumulado",
-                            label: `Ventas a ${monthShort(b.porCarga.find((x) => x.consolidado)!.consolidado!.acumulado.hasta)}`,
+                            key: "ventas",
+                            label: "Ventas",
                             align: "right" as const,
-                            render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.consolidado?.acumulado.ventas ?? 0),
-                            sort: (r: (typeof b.porCarga)[number]) => r.consolidado?.acumulado.ventas ?? 0,
+                            render: (r: Fila) => fmtInt.format(r.consolidado?.ventas ?? 0),
+                            sort: (r: Fila) => r.consolidado?.ventas ?? 0,
                           },
-                        ]
-                      : []),
+                        ];
+                      const de = (r: Fila, m: string) => r.consolidado?.porMes.find((p) => p.month === m)?.ventas;
+                      const total = (r: Fila) => (r.consolidado?.porMes ?? []).reduce((t, p) => t + p.ventas, 0);
+                      return [
+                        ...meses.map((m) => ({
+                          key: `ventas-${m}`,
+                          label: `Ventas ${monthShort(m)}`,
+                          align: "right" as const,
+                          render: (r: Fila) => {
+                            const v = de(r, m);
+                            return v === undefined ? "—" : fmtInt.format(v);
+                          },
+                          sort: (r: Fila) => de(r, m) ?? -1,
+                        })),
+                        { key: "ventasTotal", label: "Total ventas", align: "right" as const, render: (r: Fila) => fmtInt.format(total(r)), sort: (r: Fila) => total(r) },
+                      ];
+                    })(),
                     ...(a.ventas
                       ? [
                           { key: "enSabana", label: "En sábana", align: "right" as const, render: (r: (typeof b.porCarga)[number]) => fmtInt.format(r.ventas), sort: (r: (typeof b.porCarga)[number]) => r.ventas },
@@ -1331,14 +1343,6 @@ function EfectividadTab({ a, prev, open, setAgent }: Ctx) {
             foot: base ? `${fmtPct(share(l.registros, base))} de la base` : "Sin base cargada",
             delta: deltaOf(l.registros, p?.registros, vs),
           },
-          {
-            label: "Ventas en VICI",
-            num: l.ventasUnicas,
-            format: intOf,
-            foot: "Clientes con venta tipificada",
-            delta: deltaOf(l.ventasUnicas, p?.ventasUnicas, vs),
-            onOpen: () => open({ fuente: "llamadas", title: "Llamadas con venta", filters: { clase: "venta" } }),
-          },
           l.penetracion === null
             ? { label: "Penetración", value: "—", foot: a.base ? "Falta la sábana del mes" : "Falta la base del mes" }
             : {
@@ -1376,7 +1380,6 @@ function EfectividadTab({ a, prev, open, setAgent }: Ctx) {
             ...(base ? [{ key: "pctBase", label: "De la base", align: "right" as const, render: (r: (typeof l.porAgente)[number]) => fmtPct(share(r.registros, base), 2), sort: (r: (typeof l.porAgente)[number]) => r.registros }] : []),
             { key: "efectivos", label: "Efectivos", align: "right", render: (r) => fmtInt.format(r.efectivos), sort: (r) => r.efectivos },
             { key: "contactabilidad", label: "Contactabilidad", align: "right", render: (r) => <PctCell value={r.contactabilidad} />, sort: (r) => r.contactabilidad },
-            { key: "ventas", label: "Ventas", align: "right", render: (r) => fmtInt.format(r.ventas), sort: (r) => r.ventas },
           ]}
         />
       </ChartCard>
@@ -1410,14 +1413,6 @@ function LlamadasTab({ a, prev, open, setAgent }: Ctx) {
                 delta: deltaOf(l.total, p?.total, vs, { upIsGood: null }),
                 spark: l.porDia.map((d) => d.llamadas),
                 onOpen: () => open({ fuente: "llamadas", title: "Todas las llamadas del mes" }),
-              },
-              {
-                label: "Ventas",
-                num: byClass("venta"),
-                format: intOf,
-                foot: "Llamadas tipificadas como venta",
-                delta: p ? deltaOf(byClass("venta"), byClass("venta", p), vs) : undefined,
-                onOpen: () => open({ fuente: "llamadas", title: "Llamadas con venta", filters: { clase: "venta" } }),
               },
               {
                 label: "No contacto",
@@ -1483,24 +1478,14 @@ function LlamadasTab({ a, prev, open, setAgent }: Ctx) {
 
           {(l.motivosNegativo ?? []).length > 0 && <MotivosNegativo filas={l.motivosNegativo} open={open} />}
 
-          <Pair>
-            <ChartCard title="Primer contacto o seguimiento" note={undefined}>
-              <ShareBar
-                parts={[
-                  { label: "Primer contacto", value: l.primerContacto, color: "var(--viz-1)" },
-                  { label: "Seguimiento", value: l.seguimiento, color: "var(--viz-2)" },
-                ]}
-              />
-            </ChartCard>
-            <ChartCard title="En qué intento se cerró la venta" note="Clientes con venta en VICI">
-              <ShareBar
-                parts={[
-                  { label: "Al primer intento", value: l.ventasPrimerIntento, color: "var(--viz-1)" },
-                  { label: "En un rellamado", value: l.ventasRellamado, color: "var(--viz-2)" },
-                ]}
-              />
-            </ChartCard>
-          </Pair>
+          <ChartCard title="Primer contacto o seguimiento" note={undefined}>
+            <ShareBar
+              parts={[
+                { label: "Primer contacto", value: l.primerContacto, color: "var(--viz-1)" },
+                { label: "Seguimiento", value: l.seguimiento, color: "var(--viz-2)" },
+              ]}
+            />
+          </ChartCard>
         </>
       )}
 
@@ -2271,8 +2256,6 @@ function BaseYEfectividad({ a, meses }: { a: CampaignAnalysis; meses: MonthSumma
                       <dd className="text-right text-ink tabular-nums">{pctTxt(contactados, m.base)}</dd>
                       <dt className="text-ink-faint">Conversión</dt>
                       <dd className="text-right text-ink tabular-nums">{pctTxt(ventas, contactados)}</dd>
-                      <dt className="text-ink-faint">Ventas (VICI)</dt>
-                      <dd className="text-right text-ink tabular-nums">{fmtInt.format(ventas)}</dd>
                       <dt className="text-ink-faint">Contactabilidad</dt>
                       <dd className="text-right text-ink tabular-nums">{pctTxt(t.ef, t.ll)}</dd>
                     </dl>
@@ -2532,7 +2515,6 @@ function ComparativoTab({ a, prev, setDias, open, desglosar }: Ctx) {
     { sec: "Llamadas", label: "Llamadas", a: a.llamadas?.total ?? null, b: b?.llamadas?.total ?? null, tipo: "n", upIsGood: true },
     { sec: "Llamadas", label: "Clientes llamados", a: a.llamadas?.registros ?? null, b: b?.llamadas?.registros ?? null, tipo: "n", upIsGood: true },
     { sec: "Llamadas", label: "Contactabilidad", a: a.llamadas?.contactabilidad ?? null, b: b?.llamadas?.contactabilidad ?? null, tipo: "pct", upIsGood: true },
-    { sec: "Llamadas", label: "Ventas en VICI", a: a.llamadas?.ventasUnicas ?? null, b: b?.llamadas?.ventasUnicas ?? null, tipo: "n", upIsGood: true },
     { sec: "Llamadas", label: "Penetración de la base", a: a.llamadas?.penetracion ?? null, b: b?.llamadas?.penetracion ?? null, tipo: "pct", upIsGood: true },
     { sec: "Base", label: "Clientes en la base", a: a.base?.total ?? null, b: b?.base?.total ?? null, tipo: "n", upIsGood: null },
     { sec: "Base", label: "Recorrido de la base", a: a.base?.recorridos?.recorrido ?? null, b: b?.base?.recorridos?.recorrido ?? null, tipo: "pct", upIsGood: true },
