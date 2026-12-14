@@ -132,13 +132,14 @@ export function onlyMonth<T extends NormalizedRow>(rows: readonly T[], month: st
 /**
  * "Días transcurridos" que trae la hoja RESUMEN del reporte del banco (el número a la derecha del texto).
  * Es el corte del banco: la sábana del 19 puede traer ventas solo hasta el 17, pero el banco ya cuenta 13 días.
+ * UPIN lo escribe "DIAS HABILES TRANSCURRIDOS".
  */
 export function diasTranscurridosResumen(reader: WorkbookReader): number | null {
   const hoja = reader.sheetNames.find((n) => n.trim().toUpperCase() === "RESUMEN");
   if (!hoja) return null;
   const filas = reader.rows(hoja).slice(0, 40);
   for (const fila of filas) {
-    const j = fila.findIndex((c) => typeof c === "string" && /^\s*d[ií]as\s+transcurridos\s*:?\s*$/i.test(c));
+    const j = fila.findIndex((c) => typeof c === "string" && /^\s*d[ií]as\s+(h[aá]biles\s+)?transcurridos\s*:?\s*$/i.test(c));
     if (j < 0) continue;
     for (let k = j + 1; k < fila.length; k++) {
       const v = fila[k];

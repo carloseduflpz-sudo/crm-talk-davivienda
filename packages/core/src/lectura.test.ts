@@ -271,6 +271,9 @@ describe("diasTranscurridosResumen", () => {
       ),
     ).toBe(13);
   });
+  it("UPIN lo escribe DIAS HABILES TRANSCURRIDOS", () => {
+    expect(diasTranscurridosResumen(lector([["PCBM", "APROBADO", 33, "META", 876, "DIAS HABILES TRANSCURRIDOS", 8]]))).toBe(8);
+  });
   it("sin hoja RESUMEN o sin el dato, no hay corte del banco", () => {
     expect(diasTranscurridosResumen(lector([["COSECHA", null, "TUBERIA"]]))).toBe(null);
     expect(diasTranscurridosResumen(WorkbookReader.desdeFilas(["BASE"], new Map([["BASE", []]]), XLSXfalso))).toBe(null);

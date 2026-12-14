@@ -156,7 +156,8 @@ interface Profile {
   keep?: (rec: RawRecord) => boolean;
   monthField?: string;
   monthDMY?: boolean;
-  multiSheet?: { sheet: string; process: string; required: (string | string[])[]; extra: Record<string, FieldSpec> }[];
+  /** alias: otros nombres con que llega la hoja (el banco a veces la manda en singular). */
+  multiSheet?: { sheet: string; alias?: string[]; process: string; required: (string | string[])[]; extra: Record<string, FieldSpec> }[];
   /** Columnas que solo trae este archivo (lo distinguen de otro parecido de la misma campaña). */
   markers?: string[];
   /** Nombre de archivo típico ("2a TDC", "BAU"...): si coincide, casi seguro es este. */
@@ -454,8 +455,9 @@ export const PROFILES: Record<string, Profile> = {
     label: "Sábana UPIN (Incrementos + Upgrades)",
     required: [],
     multiSheet: [
-      { sheet: "INCREMENTOS", process: "INCREMENTO", required: ["n", "FECHA", "EJECUTIVO", "STATUS TALK AMERICA"], extra: { NIU: ["n", "niu"] } },
-      { sheet: "UPGRADES", process: "UPGRADE", required: ["B", "FECHA", "EJECUTIVO", "STATUS TALK AMERICA"], extra: { NIU: ["B", "niu"] } },
+      // Desde diciembre 2026 las hojas llegan en singular (INCREMENTO, UPGRADE) y la columna del NIU de UPGRADE se llama NIU.
+      { sheet: "INCREMENTOS", alias: ["INCREMENTO"], process: "INCREMENTO", required: [["n", "NIU"], "FECHA", "EJECUTIVO", "STATUS TALK AMERICA"], extra: { NIU: [["n", "NIU"], "niu"] } },
+      { sheet: "UPGRADES", alias: ["UPGRADE"], process: "UPGRADE", required: [["B", "NIU"], "FECHA", "EJECUTIVO", "STATUS TALK AMERICA"], extra: { NIU: [["B", "NIU"], "niu"] } },
     ],
     fields: {
       Fecha: ["FECHA", "iso"], Nombre: ["NOMBRE DE CLIENTE"], Ejecutivo: ["EJECUTIVO"],
@@ -726,7 +728,7 @@ export function parseWorkbook(reader: WorkbookReader, datasetId: string): ParseO
     let dropped = 0;
     const used: string[] = [];
     for (const part of prof.multiSheet) {
-      const sn = reader.pickSheet([part.sheet]);
+      const sn = reader.pickSheet([part.sheet, ...(part.alias ?? [])]);
       if (!sn) continue;
       const sub: Profile = { ...prof, required: part.required, fields: { ...prof.fields, ...part.extra }, constants: { Proceso: part.process } };
       const r = readWithProfile(reader, sub, sn);
@@ -887,7 +889,7 @@ export function columnasUsadas(datasetId: string): { requeridas: (string | strin
 export function neededSheets(reader: WorkbookReader, datasetId: string): string[] {
   const prof = PROFILES[datasetId];
   if (!prof) return [];
-  if (prof.multiSheet) return prof.multiSheet.map((p) => reader.pickSheet([p.sheet])).filter((s): s is string => Boolean(s));
+  if (prof.multiSheet) return prof.multiSheet.map((p) => reader.pickSheet([p.sheet, ...(p.alias ?? [])])).filter((s): s is string => Boolean(s));
   if (prof.allSheets) return reader.sheetNames.filter((sn) => !prof.skipSheets?.test(sn) && findHeader(reader.rows(sn), prof.required));
   return sheetsFor(reader, datasetId);
 }
@@ -960,7 +962,7 @@ export function detectDatasets(reader: WorkbookReader, campaign: CampaignCode, f
     if (!prof) continue;
     if (prof.multiSheet) {
       const parts = prof.multiSheet.filter((p) => {
-        const sn = reader.pickSheet([p.sheet]);
+        const sn = reader.pickSheet([p.sheet, ...(p.alias ?? [])]);
         return sn && findHeader(reader.rows(sn), p.required);
       });
       if (parts.length) found.push({ datasetId: ds.id, label: ds.label, sheet: parts.map((p) => p.sheet).join(" + "), score: 20 + parts.length * 5 });

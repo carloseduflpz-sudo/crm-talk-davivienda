@@ -115,3 +115,19 @@ describe("teléfono de las llamadas", () => {
     expect(telefonoSV(null)).toBeNull();
   });
 });
+
+describe("sábana de UPIN de diciembre 2026: hojas en singular", () => {
+  it("lee INCREMENTO (NIU en la columna n) y UPGRADE (NIU en la columna NIU)", () => {
+    const enc = (niu: string) => [niu, "FECHA", "EJECUTIVO", "NOMBRE DE CLIENTE", "STATUS TALK AMERICA"];
+    const filas = (niu: string) => [[], [], enc(niu), [35880261, 46360, "SARA", "YESENIA", "APLICADO"], [29748658, 46361, "LIZZETTE", "LIGIA", "APROBADO"]];
+    const hojas = new Map<string, unknown[][]>([["RESUMEN", [["DIAS HABILES TRANSCURRIDOS", 8]]], ["INCREMENTO", filas("n")], ["UPGRADE", filas("NIU")]]);
+    const reader = WorkbookReader.desdeFilas([...hojas.keys()], hojas, XLSX);
+    expect(detectDatasets(reader, "upin")[0]?.datasetId).toBe("upin:sabana");
+    const res = parseWorkbook(reader, "upin:sabana");
+    if ("error" in res) throw new Error(res.error);
+    expect(res.rows.length).toBe(4);
+    const rows = res.rows.map((r) => normalizeRow("upin:sabana", "sabana", "upin", r) as unknown as Record<string, unknown>);
+    expect(rows.map((r) => [r.niu, r.process])).toEqual([["35880261", "INCREMENTO"], ["29748658", "INCREMENTO"], ["35880261", "UPGRADE"], ["29748658", "UPGRADE"]]);
+    expect(rows[0]!.saleDate).toBe("2026-12-04");
+  });
+});
