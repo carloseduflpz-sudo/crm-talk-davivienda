@@ -11,6 +11,8 @@ import {
   DEFAULT_WORK_DAYS,
   GOAL_UNIT,
   businessDays,
+  sumaHabiles,
+  suggestedHalfDays,
   countsForGoal,
   daysInMonth,
   isCampaignCode,
@@ -61,6 +63,7 @@ interface GoalRow {
   counted_statuses: string | null;
   work_days: string | null;
   holidays: string | null;
+  half_days?: string | null;
 }
 /** Lista JSON guardada (o null si no hay). */
 function parseList(v: string | null | undefined): string[] | null {
@@ -174,7 +177,7 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
       .bind(campaign)
       .all<CurrentUpload>(),
     db.prepare("SELECT contact_rule FROM campaigns WHERE code = ?").bind(campaign).first<{ contact_rule: string }>(),
-    db.prepare("SELECT month, sales_goal, agents, counted_statuses, work_days, holidays FROM goals WHERE campaign = ?").bind(campaign).all<GoalRow & { month: string }>(),
+    db.prepare("SELECT month, sales_goal, agents, counted_statuses, work_days, holidays, half_days FROM goals WHERE campaign = ?").bind(campaign).all<GoalRow & { month: string }>(),
   ]);
   const agentLabel = naming.sql;
   // Filtro opcional por agente: se agrega a cada consulta de ventas, llamadas y CRM.
@@ -246,9 +249,10 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
       cosecha: { valor: 0, operaciones: 0, porMes: [] },
       yaContadas: { valor: 0, operaciones: 0 },
       porAgente: [],
-      config: { estatus: [], estatusPorDefecto: true, diasSemana: [...DEFAULT_WORK_DAYS], feriados: [] },
+      config: { estatus: [], estatusPorDefecto: true, diasSemana: [...DEFAULT_WORK_DAYS], feriados: [], mediosDias: [] },
       estatusDisponibles: [],
       feriadosSugeridos: month ? suggestedHolidays(month) : [],
+      mediosDiasSugeridos: month ? suggestedHalfDays(month) : [],
     },
   };
 
@@ -951,13 +955,14 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
       // Meta del mes; si aún no hay, la configuración del último mes con meta sirve de punto de partida.
       const goal = goalRows.find((g) => g.month === month) ?? null;
       const anterior = goalRows.filter((g) => g.month < month).sort((x, y) => y.month.localeCompare(x.month))[0];
-      const base: GoalRow | null = goal ?? (anterior ? { sales_goal: null, agents: null, counted_statuses: anterior.counted_statuses, work_days: anterior.work_days, holidays: "[]" } : null);
+      const base: GoalRow | null = goal ?? (anterior ? { sales_goal: null, agents: null, counted_statuses: anterior.counted_statuses, work_days: anterior.work_days, holidays: "[]", half_days: "[]" } : null);
       const savedStatuses = parseList(base?.counted_statuses);
       c.config = {
         estatus: [],
         estatusPorDefecto: savedStatuses === null,
         diasSemana: parseDays(base?.work_days),
         feriados: (parseList(goal?.holidays) ?? []).filter((d) => d.startsWith(month)),
+        mediosDias: (parseList(goal?.half_days) ?? []).filter((d) => d.startsWith(month)),
       };
       c.meta = goal ? n(goal.sales_goal) : null;
       c.agentes = goal?.agents ?? null;
@@ -966,7 +971,9 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
       if (agente) c.meta = c.metaPorAgente;
 
       const habiles = businessDays(month, c.config.diasSemana, c.config.feriados);
-      c.diasDelMes = habiles.length;
+      // Los días de medio día valen 0.5: el ritmo, la proyección y el MTD se miden en días hábiles con esos pesos.
+      const medios = c.config.mediosDias;
+      c.diasDelMes = sumaHabiles(habiles, medios);
 
       if (sabana) {
         const label = "COALESCE(NULLIF(TRIM(status_raw), ''), '(sin estatus)')";
@@ -1044,15 +1051,15 @@ async function calcularAnalisis(env: Env, campaign: string, requestedMonth: stri
         const corte = porDia!.results[0] as { corte: string | null; posteriores: number | null; maxima: string | null } | undefined;
         c.fechaCorte = corte?.corte ?? null;
         c.fechasPosteriores = n(corte?.posteriores) > 0 ? { filas: n(corte?.posteriores), hasta: corte!.maxima! } : null;
-        c.diaDelMes = c.fechaCorte ? habiles.filter((d) => d <= c.fechaCorte!).length : 0;
         /* Corte del banco: si la hoja RESUMEN de la sábana trae "Días transcurridos" y va más adelante que la
            última venta (el banco reporta al 19 aunque las ventas lleguen hasta el 17), el MTD se mide a ese día. */
+        const alCorte = c.fechaCorte ? habiles.filter((d) => d <= c.fechaCorte!).length : 0;
         const banco = sabana.bank_elapsed_days ? Math.min(sabana.bank_elapsed_days, habiles.length) : 0;
-        if (banco > c.diaDelMes) {
-          c.diaDelMes = banco;
+        if (banco > alCorte) {
           c.fechaCorte = habiles[banco - 1]!;
           c.corteBanco = true;
         }
+        c.diaDelMes = c.fechaCorte ? sumaHabiles(habiles, medios, c.fechaCorte) : 0;
         c.diasRestantes = c.diasDelMes - c.diaDelMes;
         c.ritmoDiario = c.diaDelMes ? c.ventas / c.diaDelMes : 0;
         c.proyeccion = Math.round(c.ventas + c.ritmoDiario * c.diasRestantes);
@@ -1397,7 +1404,7 @@ async function logradoAlDia(env: Env, campaign: string, meses: string[], dia: nu
       .prepare("SELECT id, month FROM uploads WHERE campaign = ? AND kind = 'sabana' AND is_current = 1 AND month IN (SELECT value FROM json_each(?))")
       .bind(campaign, JSON.stringify(meses))
       .all<{ id: string; month: string }>(),
-    db.prepare("SELECT month, sales_goal, agents, counted_statuses, work_days, holidays FROM goals WHERE campaign = ?").bind(campaign).all<GoalRow & { month: string }>(),
+    db.prepare("SELECT month, sales_goal, agents, counted_statuses, work_days, holidays, half_days FROM goals WHERE campaign = ?").bind(campaign).all<GoalRow & { month: string }>(),
   ]);
   const etiqueta = "COALESCE(NULLIF(TRIM(status_raw), ''), '(sin estatus)')";
   const unidad = isCampaignCode(campaign) ? GOAL_UNIT[campaign] : "ventas";
@@ -1419,6 +1426,7 @@ async function logradoAlDia(env: Env, campaign: string, meses: string[], dia: nu
     meses.map(async (month) => {
       const { goal, config } = metaDe(month);
       const habiles = businessDays(month, parseDays(config?.work_days), (parseList(goal?.holidays) ?? []).filter((d) => d.startsWith(month)));
+      const medios = (parseList(goal?.half_days) ?? []).filter((d) => d.startsWith(month));
       const ultimo = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
       const d = Math.min(dia, ultimo);
       const corte = `${month}-${String(d).padStart(2, "0")}`;
@@ -1446,8 +1454,8 @@ async function logradoAlDia(env: Env, campaign: string, meses: string[], dia: nu
         dia: d,
         meta: goal ? n(goal.sales_goal) : null,
         logrado,
-        diasHabiles: habiles.length,
-        diasAlCorte: habiles.filter((x) => x <= corte).length,
+        diasHabiles: sumaHabiles(habiles, medios),
+        diasAlCorte: sumaHabiles(habiles, medios, corte),
       };
     }),
   );
@@ -1459,7 +1467,7 @@ async function historicoRapido(env: Env, campaign: string): Promise<MonthSummary
   const [{ results: subidas }, ruleRow, { results: goalRows }, oficial] = await Promise.all([
     db.prepare("SELECT id, kind, month, is_addition FROM uploads WHERE campaign = ? AND is_current = 1").bind(campaign).all<{ id: string; kind: string; month: string; is_addition: number }>(),
     db.prepare("SELECT contact_rule FROM campaigns WHERE code = ?").bind(campaign).first<{ contact_rule: string }>(),
-    db.prepare("SELECT month, sales_goal, agents, counted_statuses, work_days, holidays FROM goals WHERE campaign = ?").bind(campaign).all<GoalRow & { month: string }>(),
+    db.prepare("SELECT month, sales_goal, agents, counted_statuses, work_days, holidays, half_days FROM goals WHERE campaign = ?").bind(campaign).all<GoalRow & { month: string }>(),
     leerOficial(env),
   ]);
   const months = [...new Set(subidas.map((u) => u.month))].sort().reverse().slice(0, 13);
@@ -1580,7 +1588,10 @@ async function historicoRapido(env: Env, campaign: string): Promise<MonthSummary
     const l = tip ? porLlamadas.get(tip.id) : undefined;
     const base = porBase.get(month) ?? null;
     const { goal, config } = metaDe(month);
-    const dias = businessDays(month, parseDays(config?.work_days), (parseList(goal?.holidays) ?? []).filter((d) => d.startsWith(month))).length;
+    const dias = sumaHabiles(
+      businessDays(month, parseDays(config?.work_days), (parseList(goal?.holidays) ?? []).filter((d) => d.startsWith(month))),
+      (parseList(goal?.half_days) ?? []).filter((d) => d.startsWith(month)),
+    );
     const ap = n(v?.ap);
     const re = n(v?.re);
     const nd = n(v?.nd);
@@ -1764,15 +1775,19 @@ export function registerAnalisis(r: Router): void {
     if (!Array.isArray(holidays) || holidays.length > 31 || holidays.some((d) => typeof d !== "string" || !d.startsWith(month) || !/^\d{4}-\d{2}-\d{2}$/.test(d))) {
       throw new HttpError(400, "Los feriados deben ser fechas del mismo mes.");
     }
+    const halfDays = b.halfDays ?? [];
+    if (!Array.isArray(halfDays) || halfDays.length > 31 || halfDays.some((d) => typeof d !== "string" || !d.startsWith(month) || !/^\d{4}-\d{2}-\d{2}$/.test(d))) {
+      throw new HttpError(400, "Los días de medio día deben ser fechas del mismo mes.");
+    }
     // CDC y Extra ponen la meta en dólares: se permiten montos grandes y centavos.
     if (typeof goal !== "number" || !Number.isFinite(goal) || goal < 0 || goal > 1_000_000_000) throw new HttpError(400, "La meta debe ser un número positivo.");
     if (agents !== null && (typeof agents !== "number" || !Number.isInteger(agents) || agents < 1 || agents > 1000)) {
       throw new HttpError(400, "El número de agentes debe ser un entero mayor que cero.");
     }
     await env.DB.prepare(
-      `INSERT INTO goals (campaign, month, sales_goal, agents, counted_statuses, work_days, holidays, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO goals (campaign, month, sales_goal, agents, counted_statuses, work_days, holidays, half_days, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (campaign, month) DO UPDATE SET sales_goal = excluded.sales_goal, agents = excluded.agents,
-         counted_statuses = excluded.counted_statuses, work_days = excluded.work_days, holidays = excluded.holidays,
+         counted_statuses = excluded.counted_statuses, work_days = excluded.work_days, holidays = excluded.holidays, half_days = excluded.half_days,
          updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
     )
       .bind(
@@ -1783,11 +1798,13 @@ export function registerAnalisis(r: Router): void {
         statuses === null ? null : JSON.stringify([...new Set(statuses.map((x: string) => x.trim()))]),
         [...new Set(workDays as number[])].sort().join(","),
         JSON.stringify([...new Set(holidays as string[])].sort()),
+        // Un feriado no puede ser a la vez medio día.
+        JSON.stringify([...new Set(halfDays as string[])].filter((d) => !(holidays as string[]).includes(d)).sort()),
         user.username,
         Date.now(),
       )
       .run();
-    await audit(env, user.username, "meta_actualizada", `${campaign}:${month}`, { meta: goal, agentes: agents, estatus: statuses, diasSemana: workDays, feriados: holidays });
+    await audit(env, user.username, "meta_actualizada", `${campaign}:${month}`, { meta: goal, agentes: agents, estatus: statuses, diasSemana: workDays, feriados: holidays, mediosDias: halfDays });
     return json({ ok: true });
   });
 }

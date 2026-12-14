@@ -400,6 +400,6 @@ export const api = {
   eliminarGestionDocumentacion: (id: number) => post(`/seguimiento-documentacion/notas/${id}/eliminar`),
   agendarCitaDocumentacion: (b: NuevaCitaDocumentacion) => post<{ nota: NotaDocumentacion; cita: CitaDocumentacion }>("/seguimiento-documentacion/citas", b),
   eliminarCitaDocumentacion: (id: number) => post(`/seguimiento-documentacion/citas/${id}/eliminar`),
-  setGoal: (b: { campaign: string; month: string; salesGoal: number; agents: number | null; countedStatuses: string[] | null; workDays: number[]; holidays: string[] }) =>
+  setGoal: (b: { campaign: string; month: string; salesGoal: number; agents: number | null; countedStatuses: string[] | null; workDays: number[]; holidays: string[]; halfDays: string[] }) =>
     request("PUT", "/metas", b),
 };

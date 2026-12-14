@@ -8,6 +8,7 @@ import {
   GOAL_UNIT,
   promedioBase,
   businessDays,
+  sumaHabiles,
   getCampaign,
   isCampaignCode,
   recomendaciones,
@@ -73,6 +74,9 @@ const evaluadasN = (x: { aprobadas: number; rechazadas: number; noDesembolsadas?
 const conNoDesembolso = (code: string) => isCampaignCode(code) && Boolean(getCampaign(code).notDisbursed?.length);
 const EVALUADAS: SaleClass[] = ["aprobado", "rechazado", "no_desembolsado"];
 /** Cómo llama el banco a cada resultado en la campaña: en DOMI son exitosas y fallidas. */
+/** Días hábiles: enteros sin decimales; con medio día, "20.5". */
+const fmtDias = (d: number) => (Number.isInteger(d) ? String(d) : d.toLocaleString("es-SV", { maximumFractionDigits: 1 }));
+
 function nombresDe(code: string) {
   const domi = code === "domi";
   const aprobadas = domi ? "Exitosas" : "Aprobadas";
@@ -484,10 +488,12 @@ function VentasPorDia({ a, prev, open, money, sinCosecha }: Pick<Ctx, "a" | "pre
   const c = a.cumplimiento;
   const habiles = a.month ? businessDays(a.month, c.config.diasSemana, c.config.feriados) : [];
   const ultimo = crmDias.length ? crmDias[crmDias.length - 1]!.date : null;
-  const transcurridos = ultimo ? habiles.filter((d) => d <= ultimo).length : 0;
+  // Los días de medio día valen 0.5.
+  const diasMes = sumaHabiles(habiles, c.config.mediosDias ?? []);
+  const transcurridos = ultimo ? sumaHabiles(habiles, c.config.mediosDias ?? [], ultimo) : 0;
   const total = crmDias.reduce((t, d) => t + valor(d), 0);
   const ritmo = transcurridos ? total / transcurridos : 0;
-  const proyeccion = Math.round(ritmo * habiles.length);
+  const proyeccion = Math.round(ritmo * diasMes);
   const fmt = (n: number) => (money ? fmtMoney(n) : fmtInt.format(Math.round(n)));
   const fmtRitmo = (n: number) => (money ? fmtMoney(n) : fmtNum(n, 1));
 
@@ -533,7 +539,7 @@ function VentasPorDia({ a, prev, open, money, sinCosecha }: Pick<Ctx, "a" | "pre
                 <dt className="text-[12px] text-ink-faint">Ritmo por día hábil</dt>
                 <dd className="text-[22px] leading-tight font-light text-ink tabular-nums">{fmtRitmo(ritmo)}</dd>
                 <dd className="text-[11.5px] text-ink-faint">
-                  {transcurridos} de {habiles.length} días hábiles
+                  {fmtDias(transcurridos)} de {fmtDias(diasMes)} días hábiles
                 </dd>
               </div>
               <div>
@@ -1552,7 +1558,7 @@ function CumplimientoTab({ a, open, setAgent, canEdit, refresh }: Ctx & { canEdi
   };
   const contados = joinY(c.config.estatus.map((x) => x.toLowerCase()));
   const feriados = joinY(c.config.feriados.map((d) => String(Number(d.slice(8)))));
-  const reglas = `${contados ? `Estatus para la meta: ${contados}.` : "Sin estatus definidos para la meta."} Días hábiles: ${workDaysText(c.config.diasSemana)}${feriados ? `, sin el ${feriados}` : ""} (${c.diasDelMes} en el mes).`;
+  const reglas = `${contados ? `Estatus para la meta: ${contados}.` : "Sin estatus definidos para la meta."} Días hábiles: ${workDaysText(c.config.diasSemana)}${feriados ? `, sin el ${feriados}` : ""}${(c.config.mediosDias ?? []).length ? `, medio día el ${(c.config.mediosDias ?? []).map((d) => Number(d.slice(8))).join(" y ")}` : ""} (${fmtDias(c.diasDelMes)} en el mes).`;
 
   if (c.meta === null || editing) {
     return (
@@ -1652,7 +1658,7 @@ function CumplimientoTab({ a, open, setAgent, canEdit, refresh }: Ctx & { canEdi
               <>
                 {valInt(c.ventas)}
                 {unit} de una meta MTD de {valInt(metaMTD)}
-                {unit}, al día hábil {c.diaDelMes} de {c.diasDelMes}
+                {unit}, al día hábil {fmtDias(c.diaDelMes)} de {fmtDias(c.diasDelMes)}
                 {money && <> ({fmtInt.format(c.operaciones)} operaciones)</>}
               </>
             ),
@@ -1676,7 +1682,7 @@ function CumplimientoTab({ a, open, setAgent, canEdit, refresh }: Ctx & { canEdi
             label: "Faltan para la meta",
             num: c.faltan ?? 0,
             format: money ? fmtMoney : num1,
-            foot: c.faltan === 0 ? "Meta alcanzada" : c.ritmoNecesario !== null ? `${val(c.ritmoNecesario)} por día hábil en ${c.diasRestantes} días hábiles` : "Sin días hábiles restantes",
+            foot: c.faltan === 0 ? "Meta alcanzada" : c.ritmoNecesario !== null ? `${val(c.ritmoNecesario)} por día hábil en ${fmtDias(c.diasRestantes)} días hábiles` : "Sin días hábiles restantes",
             tone: c.faltan === 0 ? "good" : c.ritmoNecesario !== null && c.ritmoNecesario > c.ritmoDiario ? "warn" : undefined,
           },
           { label: "Ritmo actual", num: c.ritmoDiario, format: money ? fmtMoney : num1, foot: `${money ? "Dólares" : "Ventas"} por día hábil` },
@@ -1687,7 +1693,7 @@ function CumplimientoTab({ a, open, setAgent, canEdit, refresh }: Ctx & { canEdi
         <p className="mt-4 text-[13px] leading-relaxed text-ink-soft">
           {corte ? (
             <>
-              {c.corteBanco ? "Corte del banco (RESUMEN de la sábana)" : "Corte de sábana"}: {corte}, día hábil {c.diaDelMes} de {c.diasDelMes}. Meta MTD: {valInt(metaMTD)}
+              {c.corteBanco ? "Corte del banco (RESUMEN de la sábana)" : "Corte de sábana"}: {corte}, día hábil {fmtDias(c.diaDelMes)} de {fmtDias(c.diasDelMes)}. Meta MTD: {valInt(metaMTD)}
               {unit}.{" "}
               <span className={adelante ? "text-[var(--st-good)]" : "text-[var(--st-critical)]"}>
                 {adelante ? `+${valInt(c.ventas - metaMTD)} sobre la meta MTD.` : `−${valInt(metaMTD - c.ventas)} bajo la meta MTD.`}
@@ -1699,7 +1705,7 @@ function CumplimientoTab({ a, open, setAgent, canEdit, refresh }: Ctx & { canEdi
         </p>
         {stale && (
           <p className="mt-2 rounded-xl bg-amber-50 px-3.5 py-2.5 text-[13px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">
-            Sábana de {mes.split(" ")[0]} con corte al {corte}. El MTD se mide a esa fecha (día hábil {c.diaDelMes}).
+            Sábana de {mes.split(" ")[0]} con corte al {corte}. El MTD se mide a esa fecha (día hábil {fmtDias(c.diaDelMes)}).
           </p>
         )}
         <p className="mt-1.5 text-[12.5px] text-ink-faint">

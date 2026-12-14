@@ -84,6 +84,8 @@ export const goals = sqliteTable(
     workDays: text("work_days").notNull().default("1,2,3,4,5"),
     /** JSON: fechas no laborables del mes. */
     holidays: text("holidays").notNull().default("[]"),
+    /** JSON: fechas del mes que se trabajan medio día (valen 0.5). */
+    halfDays: text("half_days").notNull().default("[]"),
     updatedBy: text("updated_by").notNull(),
     updatedAt: integer("updated_at").notNull().default(now),
   },

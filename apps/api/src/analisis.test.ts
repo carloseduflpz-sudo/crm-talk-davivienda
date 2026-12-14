@@ -159,7 +159,7 @@ describe("análisis TDC septiembre (datos de prueba)", () => {
   it("cumplimiento: solo cuenta lo entregado, en días hábiles (lunes a viernes por defecto)", () => {
     const c = a.cumplimiento;
     const entregadas = sabanaSep.filter((r) => r.statusRaw === "ENTREGADA");
-    expect(c.config).toEqual({ estatus: ["ENTREGADA"], estatusPorDefecto: true, diasSemana: [1, 2, 3, 4, 5], feriados: [] });
+    expect(c.config).toEqual({ estatus: ["ENTREGADA"], estatusPorDefecto: true, diasSemana: [1, 2, 3, 4, 5], feriados: [], mediosDias: [] });
     expect(c.estatusDisponibles.find((e) => e.label === "APROBADA")?.cuenta).toBe(false);
     expect(c).toMatchObject({ meta: 40, agentes: 2, metaPorAgente: 20, ventas: entregadas.length, ventasTotales: 20, fechaCorte: "2026-09-10" });
     // Septiembre 2026: 22 días hábiles; al jueves 10 van 8 (1 sep es martes).
@@ -186,9 +186,16 @@ describe("análisis TDC septiembre (datos de prueba)", () => {
     const put = await call("PUT", "/metas", { campaign: "tdc", month: "2026-09", salesGoal: 40, agents: 2, countedStatuses: ["ENTREGADA", "APROBADA"], workDays: [1, 2, 3, 4, 5], holidays: ["2026-09-15"] });
     expect(put.status, String(put.data.error)).toBe(200);
     const c = ((await call("GET", "/analisis/tdc?mes=2026-09")).data.analysis as CampaignAnalysis).cumplimiento;
-    expect(c.config).toEqual({ estatus: ["ENTREGADA", "APROBADA"], estatusPorDefecto: false, diasSemana: [1, 2, 3, 4, 5], feriados: ["2026-09-15"] });
+    expect(c.config).toEqual({ estatus: ["ENTREGADA", "APROBADA"], estatusPorDefecto: false, diasSemana: [1, 2, 3, 4, 5], feriados: ["2026-09-15"], mediosDias: [] });
     expect(c.ventas).toBe(sabanaSep.filter((r) => r.statusRaw === "ENTREGADA" || r.statusRaw === "APROBADA").length);
     expect(c).toMatchObject({ diasDelMes: 21, diaDelMes: 8, diasRestantes: 13 });
+    // Medio día (como el 24 y el 31 de diciembre): vale 0.5. El 4 ya pasó al corte; el 30 no. El 15 es feriado: no cuenta.
+    const medio = await call("PUT", "/metas", { campaign: "tdc", month: "2026-09", salesGoal: 40, agents: 2, countedStatuses: ["ENTREGADA", "APROBADA"], workDays: [1, 2, 3, 4, 5], holidays: ["2026-09-15"], halfDays: ["2026-09-04", "2026-09-30", "2026-09-15"] });
+    expect(medio.status, String(medio.data.error)).toBe(200);
+    const cm = ((await call("GET", "/analisis/tdc?mes=2026-09")).data.analysis as CampaignAnalysis).cumplimiento;
+    expect(cm.config.mediosDias).toEqual(["2026-09-04", "2026-09-30"]);
+    expect(cm).toMatchObject({ diasDelMes: 20, diaDelMes: 7.5, diasRestantes: 12.5 });
+    expect(cm.esperado).toBeCloseTo((40 * 7.5) / 20, 9);
     // Sábados también: septiembre suma 4 sábados (5, 12, 19, 26); al día 10 ya pasó el 5.
     await call("PUT", "/metas", { campaign: "tdc", month: "2026-09", salesGoal: 40, agents: 2, countedStatuses: null, workDays: [1, 2, 3, 4, 5, 6], holidays: [] });
     const c2 = ((await call("GET", "/analisis/tdc?mes=2026-09")).data.analysis as CampaignAnalysis).cumplimiento;

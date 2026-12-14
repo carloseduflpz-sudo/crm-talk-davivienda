@@ -2,7 +2,7 @@
    - Para la meta solo cuenta lo que el banco ya entregó, desembolsó, aplicó o activó (según la sábana).
      Cada mes se puede ajustar qué estatus cuentan; por defecto se usan los de esta lista.
    - El ritmo y la proyección se calculan en DÍAS HÁBILES: días de la semana que se trabajan,
-     sin los feriados del mes. */
+     sin los feriados del mes. Los días que se trabajan medio día (24 y 31 de diciembre, por ejemplo) valen 0.5. */
 import type { CampaignCode } from "./campaigns";
 
 /** Cómo se mide la meta: en número de ventas o en dólares (CDC y Extra se miden por monto). */
@@ -50,6 +50,23 @@ export function businessDays(month: string, workDays: readonly number[], holiday
     if (workDays.includes(wd) && !off.has(iso)) out.push(iso);
   }
   return out;
+}
+
+/** Días hábiles que suman las fechas dadas (hasta `hasta` inclusive, si se da): los de medio día valen 0.5. */
+export function sumaHabiles(dias: readonly string[], mediosDias: readonly string[], hasta?: string | null): number {
+  const medios = new Set(mediosDias);
+  let t = 0;
+  for (const d of dias) if (hasta == null || d <= hasta) t += medios.has(d) ? 0.5 : 1;
+  return t;
+}
+
+/** Días que se suelen trabajar medio día (sugerencia; cada mes se confirma en la meta). */
+export function suggestedHalfDays(month: string): { date: string; name: string }[] {
+  const y = Number(month.slice(0, 4));
+  return [
+    { date: `${y}-12-24`, name: "Nochebuena" },
+    { date: `${y}-12-31`, name: "Fin de año" },
+  ].filter((h) => h.date.startsWith(month));
 }
 
 /** Domingo de Pascua (algoritmo anónimo gregoriano). */

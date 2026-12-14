@@ -355,10 +355,13 @@ export interface CampaignAnalysis {
       /** Días de la semana que se trabajan (0 = domingo … 6 = sábado). */
       diasSemana: number[];
       feriados: string[];
+      /** Fechas del mes que se trabajan medio día: valen 0.5 día hábil. */
+      mediosDias: string[];
     };
     /** Estatus de la sábana del mes, con cuántas ventas tiene cada uno y si cuenta. */
     estatusDisponibles: { label: string; value: number; monto: number; cuenta: boolean }[];
     feriadosSugeridos: { date: string; name: string }[];
+    mediosDiasSugeridos: { date: string; name: string }[];
   };
 }
 

@@ -2,7 +2,7 @@
    - cuántas ventas y cuántos agentes,
    - qué estatus de la sábana cuentan (por defecto: entregado, desembolsado, aplicado o activo),
    - qué días se trabajan y qué días del mes son feriado (el ritmo se mide en días hábiles). */
-import { GOAL_STATUS_PREFIXES, businessDays, daysInMonth, type CampaignAnalysis, type CampaignCode } from "@crm/core";
+import { GOAL_STATUS_PREFIXES, businessDays, daysInMonth, sumaHabiles, type CampaignAnalysis, type CampaignCode } from "@crm/core";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "../lib/api";
 import { monthLabel } from "../lib/xlsx";
@@ -55,10 +55,14 @@ export function GoalForm({ a, onDone, onCancel }: { a: CampaignAnalysis; onDone:
   const [statusesTouched, setStatusesTouched] = useState(!c.config.estatusPorDefecto);
   const [workDays, setWorkDays] = useState<number[]>(c.config.diasSemana);
   const [holidays, setHolidays] = useState<string[]>(c.config.feriados);
+  const [halfDays, setHalfDays] = useState<string[]>(c.config.mediosDias ?? []);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const habiles = useMemo(() => businessDays(month, workDays, holidays), [month, workDays, holidays]);
+  // Los días de medio día valen 0.5.
+  const diasHabiles = sumaHabiles(habiles, halfDays);
+  const pendingHalf = (c.mediosDiasSugeridos ?? []).filter((h) => !halfDays.includes(h.date) && !holidays.includes(h.date));
   const countedOps = c.estatusDisponibles.filter((e) => statuses.includes(e.label)).reduce((s, e) => s + e.value, 0);
   const countedMoney = c.estatusDisponibles.filter((e) => statuses.includes(e.label)).reduce((s, e) => s + e.monto, 0);
   const totalMoney = c.estatusDisponibles.reduce((s, e) => s + e.monto, 0);
@@ -81,6 +85,7 @@ export function GoalForm({ a, onDone, onCancel }: { a: CampaignAnalysis; onDone:
         countedStatuses: statusesTouched ? statuses : null,
         workDays,
         holidays: holidays.filter((d) => d.startsWith(month)),
+        halfDays: halfDays.filter((d) => d.startsWith(month) && !holidays.includes(d)),
       });
       onDone();
     } catch (err) {
@@ -208,7 +213,7 @@ export function GoalForm({ a, onDone, onCancel }: { a: CampaignAnalysis; onDone:
 
         <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,320px)_1fr]">
           <div>
-            <p className="mb-3 text-[13px] text-ink-soft">Toca un día para marcarlo como feriado o día no laborable.</p>
+            <p className="mb-3 text-[13px] text-ink-soft">Toca un día para marcarlo como medio día; tócalo otra vez para marcarlo como feriado.</p>
             <div className="grid grid-cols-7 gap-1 text-center text-[11px] text-ink-faint">
               {WEEK.map((w) => (
                 <span key={w.d} className="pb-1">
@@ -220,20 +225,43 @@ export function GoalForm({ a, onDone, onCancel }: { a: CampaignAnalysis; onDone:
                 const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
                 const working = workDays.includes(wd);
                 const off = holidays.includes(d);
+                const half = !off && halfDays.includes(d);
                 const suggested = holidayName(d);
                 return (
                   <button
                     key={d}
                     type="button"
                     disabled={!working}
-                    aria-pressed={off}
-                    title={off ? `Feriado${suggested ? `: ${suggested}` : ""}` : working ? `Día hábil${suggested ? `. Sugerido como feriado: ${suggested}` : ""}` : "No se trabaja"}
-                    onClick={() => setHolidays((h) => toggle(h, d))}
+                    aria-pressed={off || half}
+                    title={
+                      off
+                        ? `Feriado${suggested ? `: ${suggested}` : ""}`
+                        : half
+                          ? "Medio día"
+                          : working
+                            ? `Día hábil${suggested ? `. Sugerido como feriado: ${suggested}` : ""}`
+                            : "No se trabaja"
+                    }
+                    // Día hábil → medio día → feriado → día hábil.
+                    onClick={() => {
+                      if (off) setHolidays((h) => h.filter((x) => x !== d));
+                      else if (half) {
+                        setHalfDays((h) => h.filter((x) => x !== d));
+                        setHolidays((h) => [...h, d]);
+                      } else setHalfDays((h) => [...h, d]);
+                    }}
                     className={`relative aspect-square rounded-lg text-[13px] tabular-nums transition-colors ${
-                      !working ? "text-ink-faint/60" : off ? "bg-[var(--st-critical)]/12 text-[var(--st-critical)] line-through" : "text-ink hover:bg-paper dark:hover:bg-slate-800"
+                      !working
+                        ? "text-ink-faint/60"
+                        : off
+                          ? "bg-[var(--st-critical)]/12 text-[var(--st-critical)] line-through"
+                          : half
+                            ? "bg-[var(--st-warning)]/15 font-medium text-ink"
+                            : "text-ink hover:bg-paper dark:hover:bg-slate-800"
                     }`}
                   >
                     {Number(d.slice(8))}
+                    {half && <span className="absolute top-0.5 right-1 text-[9px] leading-none text-ink-soft">½</span>}
                     {suggested && !off && working && <span className="absolute bottom-1 left-1/2 size-1 -translate-x-1/2 rounded-full bg-[var(--st-critical)]" aria-hidden />}
                   </button>
                 );
@@ -242,7 +270,9 @@ export function GoalForm({ a, onDone, onCancel }: { a: CampaignAnalysis; onDone:
           </div>
           <div className="space-y-4 text-[13px] text-ink-soft">
             <p>
-              <span className="text-[32px] leading-none font-light tracking-[-0.02em] text-ink tabular-nums">{habiles.length}</span>
+              <span className="text-[32px] leading-none font-light tracking-[-0.02em] text-ink tabular-nums">
+                {Number.isInteger(diasHabiles) ? diasHabiles : fmtNum(diasHabiles, 1)}
+              </span>
               <span className="ml-2">días hábiles en {monthLabel(month)}</span>
             </p>
             {holidays.length > 0 && (
@@ -254,6 +284,35 @@ export function GoalForm({ a, onDone, onCancel }: { a: CampaignAnalysis; onDone:
                   .join(", ")}
                 .
               </p>
+            )}
+            {halfDays.filter((d) => !holidays.includes(d)).length > 0 && (
+              <p>
+                Medio día:{" "}
+                {halfDays
+                  .filter((d) => !holidays.includes(d))
+                  .slice()
+                  .sort()
+                  .map((d) => Number(d.slice(8)))
+                  .join(", ")}{" "}
+                (cada uno cuenta como 0.5 día hábil).
+              </p>
+            )}
+            {pendingHalf.length > 0 && (
+              <div className="rounded-xl bg-paper px-4 py-3 dark:bg-slate-800/60">
+                <p>Días que se suelen trabajar medio día:</p>
+                <ul className="mt-2 space-y-1">
+                  {pendingHalf.map((h) => (
+                    <li key={h.date} className="flex items-center justify-between gap-3">
+                      <span className="text-ink">
+                        {Number(h.date.slice(8))}, {h.name}
+                      </span>
+                      <button type="button" onClick={() => setHalfDays((x) => [...x, h.date])} className="font-medium text-brand-600 hover:underline">
+                        Marcar medio día
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
             {pendingSuggested.length > 0 && (
               <div className="rounded-xl bg-paper px-4 py-3 dark:bg-slate-800/60">
