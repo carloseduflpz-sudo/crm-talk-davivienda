@@ -931,3 +931,24 @@ describe("cargar un perfil de VICI o un consolidado solo no borra lo de los otro
     expect((await total()).ventas).toBe(5);
   });
 });
+
+describe("no se carga la misma base dos veces en el mes", () => {
+  async function subir(dataset: string, rows: unknown[], mode?: "adicional" | "reemplazar") {
+    const c = await call("POST", "/cargas", { campaign: "tdc", dataset, month: "2026-12", fileName: "base.xlsx", fileSha256: "b".repeat(64), rowsTotal: rows.length, rowsValid: rows.length, rowsDiscarded: 0, ...(mode ? { mode } : {}) });
+    expect(c.status, String(c.data.error)).toBe(201);
+    expect((await call("POST", `/cargas/${c.data.id}/filas`, { seq: 0, rows })).status).toBe(200);
+    return call("POST", `/cargas/${c.data.id}/confirmar`, {});
+  }
+  const clientes = (desde: number, n: number) => Array.from({ length: n }, (_, i) => ({ niu: String(desde + i), profile: "A", extra: {} }));
+
+  it("la base de Primeras no se puede cargar también en Segundas ni como adicional", async () => {
+    expect((await subir("tdc:base:primeras", clientes(70000, 20))).status).toBe(200);
+    const enSegundas = await subir("tdc:base:segundas", clientes(70000, 20));
+    expect(enSegundas.status).toBe(409);
+    expect(String(enSegundas.data.error)).toContain("Base Primeras Cuentas");
+    expect((await subir("tdc:base:primeras", clientes(70000, 20), "adicional")).status).toBe(409);
+    // Reemplazar la original con el mismo archivo sí se puede; y la de Segundas, con otros clientes, también.
+    expect((await subir("tdc:base:primeras", clientes(70000, 20), "reemplazar")).status).toBe(200);
+    expect((await subir("tdc:base:segundas", [...clientes(70000, 1), ...clientes(80000, 19)])).status).toBe(200);
+  });
+});

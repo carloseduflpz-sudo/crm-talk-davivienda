@@ -123,6 +123,33 @@ async function callClassifier(env: Env, campaign: CampaignCode) {
 }
 
 /**
+ * No deja activar una base que ya está cargada en el mes (como original o adicional, en esta base o en otra de la
+ * campaña): si el 90% o más de sus clientes ya vienen en otra base vigente, es el mismo archivo. La original que esta
+ * carga va a reemplazar no cuenta.
+ */
+async function noRepetirBase(env: Env, u: UploadRow): Promise<void> {
+  const total = Number((await env.DB.prepare("SELECT COUNT(DISTINCT niu) AS n FROM base_records WHERE upload_id = ?").bind(u.id).first<{ n: number }>())?.n ?? 0);
+  if (!total) return;
+  const otra = await env.DB.prepare(
+    `SELECT o.dataset, o.label, o.is_addition, o.file_name, COUNT(DISTINCT r.niu) AS n
+       FROM uploads o JOIN base_records r ON r.upload_id = o.id
+      WHERE o.campaign = ? AND o.month = ? AND o.kind = 'base' AND o.is_current = 1 AND o.id <> ?
+        AND NOT (? = 0 AND o.dataset = ? AND o.is_addition = 0)
+        AND r.niu IN (SELECT niu FROM base_records WHERE upload_id = ?)
+      GROUP BY o.id ORDER BY n DESC LIMIT 1`,
+  )
+    .bind(u.campaign, u.month, u.id, u.is_addition, u.dataset, u.id)
+    .first<{ dataset: string; label: string | null; is_addition: number; file_name: string; n: number }>();
+  if (!otra || Number(otra.n) < total * 0.9) return;
+  const ds = ALL_DATASETS.find((d) => d.id === otra.dataset)?.label ?? otra.dataset;
+  const cual = otra.is_addition ? `${ds} (adicional${otra.label ? ` "${otra.label}"` : ""})` : ds;
+  throw new HttpError(
+    409,
+    `Esta base trae los mismos clientes que ${cual}, que ya está cargada este mes (${otra.file_name}). No se activó. Si va en otro lugar, quita primero esa del mes.`,
+  );
+}
+
+/**
  * Un archivo nuevo reemplaza al vigente, salvo lo que no trae y venía en el anterior:
  * - Tipificaciones: cada perfil de VICI viene en su exportación (Seguros: DAVSEGU la base, DAVSEGU2 RENO-REPO). Las
  *   llamadas de los perfiles que el archivo nuevo no trae se conservan de la versión anterior.
@@ -397,6 +424,8 @@ export function registerCargas(r: Router): void {
     if ((got?.n ?? 0) !== u.rows_valid) {
       throw new HttpError(409, `Llegaron ${got?.n ?? 0} de ${u.rows_valid} filas. No se activó nada; descarta esta carga y vuelve a intentarlo.`);
     }
+    // Una base que trae los mismos clientes que otra base vigente del mes es el mismo archivo cargado otra vez.
+    if (u.kind === "base") await noRepetirBase(env, u);
     // Una base adicional se suma; cualquier otra carga reemplaza a la original vigente (las adicionales se conservan).
     const prev = u.is_addition
       ? null
